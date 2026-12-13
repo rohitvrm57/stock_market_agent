@@ -70,13 +70,18 @@ def _weekdays_held(entry_time: str, today=None) -> int:
 
 
 def _direction(side: str) -> int:
-    return 1 if side == "CALL" else -1  # a bought call is bullish, a bought put bearish
+    return 1 if side in ("CALL", "BULL") else -1  # bought call / bull put spread are bullish
 
 
 @dataclass
 class Position:
+    """A paper trade. ``kind`` "option": one bought option, ``entry_price`` = premium paid.
+    ``kind`` "spread": a credit spread (side "BULL" = bull put spread, "BEAR" = bear call
+    spread), ``strike`` = sold leg, ``long_strike`` = bought leg, ``entry_price`` = net credit
+    per share. Prices passed to marks/closes are the spread's current value (cost to close)."""
+
     symbol: str
-    side: str  # "CALL" (after BUY CALL) or "PUT" (after BUY PUT)
+    side: str  # "CALL"/"PUT" for a bought option, "BULL"/"BEAR" for a credit spread
     strike: float
     expiry: str
     entry_price: float  # option premium paid
@@ -84,21 +89,43 @@ class Position:
     entry_time: str
     entry_score: float
     entry_components: list[dict]
-    last_price: float | None = None  # latest marked premium
+    last_price: float | None = None  # latest marked premium (or spread value)
     last_marked: str | None = None
+    kind: str = "option"
+    long_strike: float | None = None
+    lot: int = 1
+    costs: float = 0.0  # rupees per lot paid so far (entry legs); exit costs added on close
 
     @property
     def direction(self) -> int:
         return _direction(self.side)
 
     @property
+    def max_risk(self) -> float:
+        """Rupees at risk per lot: premium paid, or spread width minus credit."""
+        if self.kind == "spread":
+            return max((abs(self.strike - self.long_strike) - self.entry_price) * self.lot, 1e-9)
+        return self.entry_price * self.lot
+
+    def pnl_rupees_at(self, price: float, extra_cost: float = 0.0) -> float:
+        """Net P&L in rupees per lot, after costs."""
+        gross = (self.entry_price - price) if self.kind == "spread" else (price - self.entry_price)
+        return gross * self.lot - self.costs - extra_cost
+
+    def pnl_pct_at(self, price: float, extra_cost: float = 0.0) -> float:
+        """Net P&L as % of the money at risk, after costs."""
+        return self.pnl_rupees_at(price, extra_cost) / self.max_risk * 100
+
+    @property
     def pnl_pct(self) -> float | None:
-        if self.last_price is None:
-            return None
-        return (self.last_price - self.entry_price) / self.entry_price * 100
+        return None if self.last_price is None else self.pnl_pct_at(self.last_price)
 
     @property
     def contract(self) -> str:
+        if self.kind == "spread":
+            leg = "PE" if self.side == "BULL" else "CE"
+            name = "bull put" if self.side == "BULL" else "bear call"
+            return f"{self.symbol} {self.strike:g}/{self.long_strike:g} {leg} {self.expiry} {name} spread"
         return f"{self.symbol} {self.strike:g} {self.side[0]}E {self.expiry}"
 
 
@@ -121,6 +148,9 @@ class ClosedTrade:
     went_wrong: list[str] = field(default_factory=list)     # LOSS: inputs that misled
     ignored_warnings: list[str] = field(default_factory=list)  # LOSS: inputs that were right but outweighed
     lesson: str = ""
+    kind: str = "option"
+    pnl_rupees: float = 0.0  # per lot, net of costs (lot size 1 in the live journal)
+    costs: float = 0.0
 
 
 class PaperJournal:
@@ -249,20 +279,34 @@ class PaperJournal:
         return st.strike, st.expiry, (st.call if side_call else st.put).last_price
 
     def open_trade(self, d: Decision, strike: float, expiry: str, premium: float, underlying: float,
-                   now: str) -> str:
+                   now: str, lot: int = 1, entry_cost: float = 0.0) -> str:
         side = "CALL" if d.action is Action.BUY_CALL else "PUT"
         pos = Position(
             d.symbol, side, strike, expiry, premium, underlying, now, round(d.score, 4),
             [{"name": c.name, "score": round(c.score, 4), "reason": c.reason} for c in d.components],
+            lot=lot, costs=entry_cost,
         )
         self.open[d.symbol] = pos
         return f"OPEN  {d.action.value} {pos.contract} @ {premium:g} (paper) on score {d.score:+.2f}"
 
-    def close(self, symbol: str, price: float, now: str, reason: str) -> str:
-        return self._close(self.open[symbol], price, now, reason)
+    def close(self, symbol: str, price: float, now: str, reason: str, exit_cost: float = 0.0) -> str:
+        return self._close(self.open[symbol], price, now, reason, exit_cost)
 
-    def _close(self, pos: Position, price: float, now: str, reason: str) -> str:
-        pnl = (price - pos.entry_price) / pos.entry_price * 100  # bought option: P&L on premium
+    def open_spread(self, d: Decision, short_strike: float, long_strike: float, expiry: str, credit: float,
+                    underlying: float, now: str, lot: int, entry_cost: float) -> str:
+        side = "BULL" if d.action is Action.BUY_CALL else "BEAR"
+        pos = Position(
+            d.symbol, side, short_strike, expiry, round(credit, 2), underlying, now, round(d.score, 4),
+            [{"name": c.name, "score": round(c.score, 4), "reason": c.reason} for c in d.components],
+            kind="spread", long_strike=long_strike, lot=lot, costs=entry_cost,
+        )
+        self.open[d.symbol] = pos
+        return (f"OPEN  SELL {pos.contract} credit {credit:g} (max risk Rs {pos.max_risk:,.0f}/lot, "
+                f"costs Rs {entry_cost:,.0f}) on score {d.score:+.2f}")
+
+    def _close(self, pos: Position, price: float, now: str, reason: str, exit_cost: float = 0.0) -> str:
+        pos.costs += exit_cost
+        pnl = pos.pnl_pct_at(price)  # % of money at risk, net of costs
         win = pnl > 0
         comps = [c for c in pos.entry_components if abs(c["score"]) >= MIN_SIGNAL]
         comps.sort(key=lambda c: -abs(c["score"]))  # strongest first
@@ -271,6 +315,7 @@ class PaperJournal:
         trade = ClosedTrade(
             pos.symbol, pos.side, pos.strike, pos.expiry, pos.entry_price, price, pos.entry_time, now, reason,
             round(pnl, 3), "WIN" if win else "LOSS", pos.entry_score, pos.entry_components,
+            kind=pos.kind, pnl_rupees=round(pos.pnl_rupees_at(price), 2), costs=round(pos.costs, 2),
         )
         what = f"{pos.contract} {pos.entry_price:g}->{price:g} {pnl:+.1f}% ({reason})"
         if win:

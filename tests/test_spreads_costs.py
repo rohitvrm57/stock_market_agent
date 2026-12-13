@@ -1,0 +1,82 @@
+from datetime import date
+
+from stock_agents.data.bhavcopy import lot_sizes
+from stock_agents.data.models import OptionChain, OptionLeg, OptionStrike
+from stock_agents.sentiment.backtest import period_table, settle_day, spread_contract
+from stock_agents.sentiment.costs import leg_cost
+from stock_agents.sentiment.journal import PaperJournal
+from stock_agents.sentiment.models import Action, Decision
+
+from test_backtest import day, row
+
+
+def test_leg_cost_sell_side_pays_stt_buy_side_stamp():
+    buy, sell = leg_cost(10, 500, sell=False), leg_cost(10, 500, sell=True)
+    # turnover 5000: brokerage 20 + exch 1.775 + sebi 0.005, GST 18% -> 25.70; slippage 0.05*500 = 25
+    assert buy == round(25.7004 + 0.15 + 25, 2)
+    assert sell == round(25.7004 + 5.0 + 25, 2)
+    assert leg_cost(100, 500, sell=False) > buy  # slippage scales with premium (0.5%)
+
+
+def test_lot_sizes_from_bhavcopy():
+    text = day("2026-12-08", 100, [row("2026-12-08", "AAA", "2026-12-29", 100, "CE", 5, 4, 101, 1, 1, 1)])
+    assert lot_sizes(text) == {"AAA": 100}
+
+
+def _chain():
+    strikes = [OptionStrike(k, "29-Dec-2026", OptionLeg(last_price=max(1.0, 110 - k)),
+                            OptionLeg(last_price=max(1.0, k - 90))) for k in (90, 95, 100, 105, 110)]
+    return OptionChain("AAA", 101, "t", strikes)
+
+
+def test_spread_contract_bull_put_and_bear_call():
+    ch = _chain()
+    assert spread_contract(Decision("AAA", Action.BUY_CALL, 0.5, 1, []), ch) == ("PUT", 100, 90, "29-Dec-2026")
+    # bear call: short 105, two steps out would be 115 -> not listed -> None
+    assert spread_contract(Decision("AAA", Action.BUY_PUT, -0.5, 1, []), ch) is None
+    assert spread_contract(Decision("AAA", Action.BUY_PUT, -0.5, 1, []), ch, width_steps=1) == \
+        ("CALL", 105, 110, "29-Dec-2026")
+
+
+def _spread_journal(tmp_path):
+    j = PaperJournal(tmp_path / "j.json", 30, 20, None)
+    d = Decision("AAA", Action.BUY_CALL, 0.5, 1.0, [])
+    j.open_spread(d, 100, 90, "29-Dec-2026", 4.0, 101, "2026-12-07T09:15", lot=100, entry_cost=50)
+    return j
+
+
+def test_spread_take_profit_and_rupee_pnl(tmp_path):
+    j = _spread_journal(tmp_path)
+    pos = j.open["AAA"]
+    assert pos.max_risk == (10 - 4) * 100
+    quotes = {("AAA", 100, "29-Dec-2026", "PUT"): (2, 2, 1.5, 1.8),
+              ("AAA", 90, "29-Dec-2026", "PUT"): (0.2, 0.2, 0.1, 0.1)}
+    settle_day(j, quotes, {}, date(2026, 12, 8), "o", "c", spread_tp=50)
+    t = j.closed[0]
+    assert t.exit_price == 1.7 and t.outcome == "WIN" and "took 50%" in t.exit_reason
+    assert t.pnl_rupees == round((4 - 1.7) * 100 - 50, 2) and t.costs == 50
+
+
+def test_spread_stop_with_costs(tmp_path):
+    j = _spread_journal(tmp_path)
+    quotes = {("AAA", 100, "29-Dec-2026", "PUT"): (9, 10, 8, 9.5),
+              ("AAA", 90, "29-Dec-2026", "PUT"): (1.5, 2, 1, 1.4)}
+    settle_day(j, quotes, {}, date(2026, 12, 8), "o", "c", with_costs=True, spread_sl=100)
+    t = j.closed[0]
+    exit_cost = leg_cost(9.5, 100, sell=False) + leg_cost(1.4, 100, sell=True)
+    assert t.exit_price == 8.1 and "stop" in t.exit_reason and t.outcome == "LOSS"
+    assert t.costs == round(50 + exit_cost, 2)
+    assert t.pnl_rupees == round((4 - 8.1) * 100 - 50 - exit_cost, 2)
+
+
+def test_spread_expires_at_intrinsic(tmp_path):
+    j = _spread_journal(tmp_path)
+    settle_day(j, {}, {"AAA": 95}, date(2026, 12, 29), "o", "c")
+    assert j.closed[0].exit_price == 5  # put 100 worth 5, put 90 worth 0
+
+
+def test_period_table_groups_by_quarter(tmp_path):
+    j = _spread_journal(tmp_path)
+    j.close("AAA", 1.0, "2026-12-10T15:30", "test")
+    md = period_table(j.closed)
+    assert "| 2026 Q4 | 1 | 100% |" in md and "+250" in md

@@ -65,7 +65,7 @@ def test_backtest_fills_at_next_open_and_settles(tmp_path):
     arch = FakeArchive({date(2026, 12, 7): d1, date(2026, 12, 8): d2})
     journal, log = run_backtest(arch, date(2026, 12, 5), date(2026, 12, 9), tmp_path)
     text = "\n".join(log)
-    assert "ORDER OPEN  AAA 100 CE (BUY CALL) -> next open" in text
+    assert "ORDER OPEN AAA 100 CE (BUY CALL) -> next open" in text
     assert "OPEN  BUY CALL AAA 100 CE 29-Dec-2026 @ 5.5 (paper)" in text  # not day 1's close of 5
     t = journal.closed[0]
     assert t.entry_price == 5.5 and t.exit_price == 7.15 and t.outcome == "WIN" and t.entry_time.startswith("2026-12-08T09:15")

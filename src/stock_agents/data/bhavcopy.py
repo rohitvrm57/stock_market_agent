@@ -129,6 +129,18 @@ def parse_option_quotes(text: str) -> dict[tuple[str, float, str, str], tuple[fl
     return out
 
 
+def lot_sizes(text: str) -> dict[str, int]:
+    reader = csv.DictReader(io.StringIO(text))
+    reader.fieldnames = [f.strip() for f in reader.fieldnames or []]
+    out: dict[str, int] = {}
+    for r in reader:
+        if _s(r, "FinInstrmTp", "INSTRUMENT").upper() in STOCK_OPTIONS:
+            lot = int(_f(r, "NewBrdLotQty"))
+            if lot:
+                out.setdefault(_s(r, "TckrSymb", "SYMBOL"), lot)
+    return out
+
+
 def underlying_closes(text: str) -> dict[str, float]:
     reader = csv.DictReader(io.StringIO(text))
     reader.fieldnames = [f.strip() for f in reader.fieldnames or []]

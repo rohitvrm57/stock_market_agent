@@ -161,6 +161,12 @@ def main(argv: list[str] | None = None) -> int:
     bt.add_argument("--disable", nargs="+", default=[], choices=sig_names + ["news"],
                     help="Experiment: switch these signals off (weight 0)")
     bt.add_argument("--no-iv-filter", action="store_true", help="Experiment: allow buying when IV rank is high")
+    bt.add_argument("--strategy", choices=("buy", "spread"), default="buy",
+                    help="buy: buy the ATM option; spread: sell a credit spread in the signal's direction")
+    bt.add_argument("--costs", action="store_true", help="Include brokerage, STT, exchange fees, GST and slippage")
+    bt.add_argument("--spread-width", type=int, default=2, help="Strikes between the sold and bought leg")
+    bt.add_argument("--spread-tp", type=float, default=50.0, help="Close a spread after earning this %% of the credit")
+    bt.add_argument("--spread-sl", type=float, default=100.0, help="Stop when the spread costs this %% more than the credit")
     bt.add_argument("-v", "--verbose", action="store_true")
 
     args = p.parse_args(argv)
@@ -177,10 +183,14 @@ def main(argv: list[str] | None = None) -> int:
             BhavcopyArchive(args.cache_dir), start, end, args.journal_dir, args.top, tuple(args.rank),
             args.take_profit, args.stop_loss, args.verbose, args.min_days_to_expiry,
             args.max_hold_days, frozenset(args.invert), disable=frozenset(args.disable),
-            iv_filter=not args.no_iv_filter,
+            iv_filter=not args.no_iv_filter, strategy=args.strategy, with_costs=args.costs,
+            spread_width=args.spread_width, spread_tp=args.spread_tp, spread_sl=args.spread_sl,
         )
         print("\n".join(log))
+        from stock_agents.sentiment.backtest import period_table
+
         print("\n" + journal.report())
+        print("\n" + period_table(journal.closed))
         print(f"\nWritten: {args.journal_dir}/BACKTEST.md")
         return 0
 

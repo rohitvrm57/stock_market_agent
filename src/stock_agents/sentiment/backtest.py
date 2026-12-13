@@ -35,9 +35,11 @@ from stock_agents.data.bhavcopy import (
     BhavcopyDaySource,
     parse_index_close,
     parse_option_bhavcopy,
+    lot_sizes,
     parse_option_quotes,
     underlying_closes,
 )
+from stock_agents.sentiment.costs import leg_cost
 from stock_agents.sentiment.journal import PaperJournal, _expiry_date
 from stock_agents.sentiment.models import MarketContext
 from stock_agents.sentiment.news import NoNews
@@ -57,43 +59,139 @@ def trading_days(archive: BhavcopyArchive, start: date, end: date):
         d += timedelta(days=1)
 
 
+def _intrinsic(opt_side: str, strike: float, spot: float) -> float:
+    return round(max(0.0, spot - strike) if opt_side == "CALL" else max(0.0, strike - spot), 2)
+
+
+def _spread_legs(pos) -> tuple[str, float, float]:
+    """(option type, short strike, long strike) of a credit spread position."""
+    return ("PUT" if pos.side == "BULL" else "CALL"), pos.strike, pos.long_strike
+
+
+def spread_close_cost(short_px: float, long_px: float, lot: int, with_costs: bool) -> float:
+    # buy back the short leg, sell the long leg
+    return (leg_cost(short_px, lot, sell=False) + leg_cost(long_px, lot, sell=True)) if with_costs else 0.0
+
+
 def settle_day(journal: PaperJournal, quotes: dict, spots: dict[str, float], d: date,
                open_time: str, close_time: str, days_held: dict[str, int] | None = None,
-               max_hold_days: int | None = None) -> list[str]:
-    """``days_held``: trading days each open trade has been held, counting today as day 1."""
+               max_hold_days: int | None = None, with_costs: bool = False,
+               spread_tp: float = 50.0, spread_sl: float = 100.0) -> list[str]:
+    """Exits for the day. ``days_held``: trading days held, counting today as day 1."""
     events = []
     tp_pct, sl_pct = journal.take_profit_pct, journal.stop_loss_pct
     for sym, pos in list(journal.open.items()):
-        q = quotes.get((sym, pos.strike, pos.expiry, pos.side))
         exp = _expiry_date(pos.expiry)
+        held_long = bool(max_hold_days and days_held and days_held.get(sym, 0) >= max_hold_days)
+
+        if pos.kind == "spread":
+            typ, ks, kl = _spread_legs(pos)
+            qs, ql = quotes.get((sym, ks, pos.expiry, typ)), quotes.get((sym, kl, pos.expiry, typ))
+            credit = pos.entry_price
+            if qs and ql:
+                value = round(qs[3] - ql[3], 2)  # cost to close at today's close
+                cost = spread_close_cost(qs[3], ql[3], pos.lot, with_costs)
+                if value <= credit * (1 - spread_tp / 100):
+                    events.append(journal.close(sym, value, close_time, f"took {spread_tp:g}% of the credit", cost))
+                elif value >= credit * (1 + spread_sl / 100):
+                    events.append(journal.close(sym, value, close_time,
+                                                f"stop: spread at {1 + spread_sl / 100:g}x the credit", cost))
+                elif exp and (exp - d).days <= 1:
+                    events.append(journal.close(sym, value, close_time, "closed before expiry", cost))
+                elif held_long:
+                    events.append(journal.close(sym, value, close_time, f"time exit after {max_hold_days} days", cost))
+                else:
+                    pos.last_price, pos.last_marked = value, close_time
+                    events.append(f"MARK  {pos.contract} credit {credit:g}, now {value:g} ({pos.pnl_pct:+.1f}% of risk)")
+            elif exp and d >= exp and sym in spots:
+                value = round(_intrinsic(typ, ks, spots[sym]) - _intrinsic(typ, kl, spots[sym]), 2)
+                events.append(journal.close(sym, value, close_time, f"expired (spot {spots[sym]:g})"))
+            else:
+                events.append(f"NOQUOTE {pos.contract}: a leg did not trade today, kept open")
+            continue
+
+        q = quotes.get((sym, pos.strike, pos.expiry, pos.side))
         stop = round(pos.entry_price * (1 - sl_pct / 100), 2)
         target = round(pos.entry_price * (1 + tp_pct / 100), 2)
         entered_today = pos.entry_time[:10] == d.isoformat()
+
+        def close_at(px, when, why):
+            return journal.close(sym, px, when, why, leg_cost(px, pos.lot, sell=True) if with_costs else 0.0)
+
         if q:
             o, h, lo, c = q
             if not entered_today and o <= stop:
-                events.append(journal.close(sym, o, open_time, f"stop-loss {sl_pct:g}% (gapped, filled at open)"))
+                events.append(close_at(o, open_time, f"stop-loss {sl_pct:g}% (gapped, filled at open)"))
             elif not entered_today and o >= target:
-                events.append(journal.close(sym, o, open_time, f"take-profit {tp_pct:g}% (gapped, filled at open)"))
+                events.append(close_at(o, open_time, f"take-profit {tp_pct:g}% (gapped, filled at open)"))
             elif lo <= stop:
-                events.append(journal.close(sym, stop, close_time, f"stop-loss {sl_pct:g}% hit intraday"))
+                events.append(close_at(stop, close_time, f"stop-loss {sl_pct:g}% hit intraday"))
             elif h >= target:
-                events.append(journal.close(sym, target, close_time, f"take-profit {tp_pct:g}% hit intraday"))
+                events.append(close_at(target, close_time, f"take-profit {tp_pct:g}% hit intraday"))
             elif exp and d >= exp:
-                events.append(journal.close(sym, c, close_time, "expiry, closing premium"))
-            elif max_hold_days and days_held and days_held.get(sym, 0) >= max_hold_days:
-                events.append(journal.close(sym, c, close_time, f"time exit after {max_hold_days} days"))
+                events.append(close_at(c, close_time, "expiry, closing premium"))
+            elif held_long:
+                events.append(close_at(c, close_time, f"time exit after {max_hold_days} days"))
             else:
                 pos.last_price, pos.last_marked = c, close_time
-                events.append(f"MARK  {pos.contract} {pos.entry_price:g}->{c:g} "
-                              f"({(c - pos.entry_price) / pos.entry_price * 100:+.1f}%)")
+                events.append(f"MARK  {pos.contract} {pos.entry_price:g}->{c:g} ({pos.pnl_pct:+.1f}%)")
         elif exp and d >= exp and sym in spots:
-            s_ = spots[sym]
-            intrinsic = round(max(0.0, s_ - pos.strike) if pos.side == "CALL" else max(0.0, pos.strike - s_), 2)
-            events.append(journal.close(sym, intrinsic, close_time, f"expired (spot {s_:g}), intrinsic value"))
+            events.append(journal.close(sym, _intrinsic(pos.side, pos.strike, spots[sym]), close_time,
+                                        f"expired (spot {spots[sym]:g}), intrinsic value"))
         else:
             events.append(f"NOQUOTE {pos.contract}: did not trade today, kept open")
     return events
+
+
+def spread_contract(dec, chain, width_steps: int = 2, min_premium: float = 2.0):
+    """Credit spread for a decision: bull put spread for BUY CALL, bear call spread for BUY PUT.
+    Sells the strike nearest the spot on the out-of-the-money side (or at the money) and buys
+    the strike ``width_steps`` further out. Returns (option type, short strike, long strike, expiry)."""
+    if not chain or not chain.strikes:
+        return None
+    bull = dec.action.name == "BUY_CALL"
+    typ = "PUT" if bull else "CALL"
+    expiry = min({st.expiry for st in chain.strikes}, key=lambda e: _expiry_date(e) or date.max)
+    rows = sorted((st for st in chain.strikes if st.expiry == expiry), key=lambda st: st.strike)
+    ks = [st.strike for st in rows]
+    px = {st.strike: (st.put if bull else st.call).last_price for st in rows}
+    spot = chain.underlying_price
+    if bull:
+        cands = [k for k in ks if k <= spot and px[k] >= min_premium]
+        if not cands:
+            return None
+        short = max(cands)
+        i = ks.index(short) - width_steps
+        if i < 0:
+            return None
+    else:
+        cands = [k for k in ks if k >= spot and px[k] >= min_premium]
+        if not cands:
+            return None
+        short = min(cands)
+        i = ks.index(short) + width_steps
+        if i >= len(ks):
+            return None
+    return typ, short, ks[i], expiry
+
+
+def period_table(closed) -> str:
+    """Results by calendar quarter (walk-forward view: weights only ever learned from earlier trades)."""
+    from collections import defaultdict
+
+    groups = defaultdict(list)
+    for t in closed:
+        y, m = int(t.exit_time[:4]), int(t.exit_time[5:7])
+        groups[f"{y} Q{(m - 1) // 3 + 1}"].append(t)
+    lines = ["## Results by quarter (net of costs if enabled)", "",
+             "| Quarter | Trades | Win rate | Avg % of risk | Sum Rs per lot | Costs Rs |",
+             "|---|---:|---:|---:|---:|---:|"]
+    for q in sorted(groups):
+        ts = groups[q]
+        wins = sum(t.outcome == "WIN" for t in ts)
+        lines.append(f"| {q} | {len(ts)} | {wins / len(ts):.0%} | {sum(t.pnl_pct for t in ts) / len(ts):+.2f}% | "
+                     f"{sum(t.pnl_rupees for t in ts):+,.0f} | {sum(t.costs for t in ts):,.0f} |")
+    return "\n".join(lines) + "\n"
 
 
 def run_backtest(
@@ -112,6 +210,11 @@ def run_backtest(
     warmup_days: int = 40,
     disable: frozenset[str] = frozenset(),
     iv_filter: bool = True,
+    strategy: str = "buy",          # "buy" (buy ATM option) or "spread" (sell a credit spread)
+    with_costs: bool = False,       # brokerage, STT, exchange, GST, slippage (see costs.py)
+    spread_width: int = 2,          # strikes between the sold and bought leg
+    spread_tp: float = 50.0,        # close a spread once this % of the credit is earned
+    spread_sl: float = 100.0,       # close when the spread costs this % more than the credit
 ) -> tuple[PaperJournal, list[str]]:
     jdir = Path(journal_dir)
     jdir.mkdir(parents=True, exist_ok=True)
@@ -134,6 +237,7 @@ def run_backtest(
         chains = parse_option_bhavcopy(text, d, min_days_to_expiry)
         quotes = parse_option_quotes(text)
         spots = underlying_closes(text)
+        lots = lot_sizes(text)
         history.add_day(d, spots, chains)  # today's close is known at decision time
         source = BhavcopyDaySource(chains)
         market = None
@@ -149,26 +253,51 @@ def run_backtest(
         # 1. Fill yesterday's orders at today's opening premium.
         events: list[str] = []
         for o in pending:
-            q = quotes.get((o["symbol"], o["strike"], o["expiry"], o["side"]))
-            px = q[0] if q else None
+            sym = o["symbol"]
+            lot = lots.get(sym, 1)
+            q = quotes.get((sym, o["strike"], o["expiry"], o["side"]))
+            ql = quotes.get((sym, o["long_strike"], o["expiry"], o["side"])) if o.get("long_strike") else None
             if o["kind"] == "close":
-                if o["symbol"] in journal.open and px:
-                    events.append(journal.close(o["symbol"], px, open_time, o["reason"] + ", filled at open"))
-                elif o["symbol"] in journal.open:
-                    events.append(f"UNFILLED close {o['symbol']}: contract did not trade today")
-            elif o["symbol"] not in journal.open:
-                if px:
-                    events.append(journal.open_trade(o["decision"], o["strike"], o["expiry"], px,
-                                                     spots.get(o["symbol"], 0.0), open_time) + " [filled at open]")
+                pos = journal.open.get(sym)
+                if not pos:
+                    continue
+                if pos.kind == "spread":
+                    if q and ql:
+                        events.append(journal.close(sym, round(q[0] - ql[0], 2), open_time,
+                                                    o["reason"] + ", filled at open",
+                                                    spread_close_cost(q[0], ql[0], pos.lot, with_costs)))
+                    else:
+                        events.append(f"UNFILLED close {sym}: a leg did not trade today")
+                elif q:
+                    events.append(journal.close(sym, q[0], open_time, o["reason"] + ", filled at open",
+                                                leg_cost(q[0], pos.lot, sell=True) if with_costs else 0.0))
                 else:
-                    events.append(f"UNFILLED {o['decision'].action.value} {o['symbol']} {o['strike']:g}: "
+                    events.append(f"UNFILLED close {sym}: contract did not trade today")
+            elif sym not in journal.open:
+                if o.get("long_strike") is not None:
+                    if q and ql and 0 < q[0] - ql[0] < abs(o["strike"] - o["long_strike"]):
+                        cost = (leg_cost(q[0], lot, sell=True) + leg_cost(ql[0], lot, sell=False)) if with_costs else 0.0
+                        events.append(journal.open_spread(o["decision"], o["strike"], o["long_strike"], o["expiry"],
+                                                          q[0] - ql[0], spots.get(sym, 0.0), open_time, lot, cost)
+                                      + " [filled at open]")
+                    else:
+                        events.append(f"UNFILLED spread {sym} {o['strike']:g}/{o['long_strike']:g}: "
+                                      "a leg did not trade or no credit at the open")
+                elif q:
+                    events.append(journal.open_trade(o["decision"], o["strike"], o["expiry"], q[0],
+                                                     spots.get(sym, 0.0), open_time, lot,
+                                                     leg_cost(q[0], lot, sell=False) if with_costs else 0.0)
+                                  + " [filled at open]")
+                else:
+                    events.append(f"UNFILLED {o['decision'].action.value} {sym} {o['strike']:g}: "
                                   "contract did not trade today")
         pending = []
 
         # 2. Targets and stops on today's high/low, expiry at today's close, else mark at the close.
         held = {sym: sum(1 for x in days if x >= date.fromisoformat(p.entry_time[:10]))
                 for sym, p in journal.open.items()}
-        events += settle_day(journal, quotes, spots, d, open_time, close_time, held, max_hold_days)
+        events += settle_day(journal, quotes, spots, d, open_time, close_time, held, max_hold_days,
+                             with_costs, spread_tp, spread_sl)
 
         # 3. End-of-day review: what worked / went wrong in trades closed today, and the
         #    weights after applying today's steps. Tonight's decisions use these weights.
@@ -203,26 +332,38 @@ def run_backtest(
 
         flipping = set()
         for pos, dec in journal.flips(team.decisions):
+            leg = ("PUT" if pos.side == "BULL" else "CALL") if pos.kind == "spread" else pos.side
             pending.append({"kind": "close", "symbol": pos.symbol, "strike": pos.strike, "expiry": pos.expiry,
-                            "side": pos.side, "reason": f"agent flipped to {dec.action.value}"})
+                            "side": leg, "long_strike": pos.long_strike,
+                            "reason": f"agent flipped to {dec.action.value}"})
             flipping.add(pos.symbol)
         for dec in team.decisions:
             if dec.symbol not in picked:
                 continue  # dropped out of the picks: exits only
             if not (journal.wants_entry(dec, picked) or dec.symbol in flipping):
                 continue
+            if strategy == "spread":
+                sp = spread_contract(dec, team.chains.get(dec.symbol), spread_width)
+                if not sp:
+                    log.append(f"  SKIP  {dec.symbol} {dec.action.value}: no spread with a sold leg >= Rs 2")
+                    continue
+                typ, short, long_, expiry = sp
+                pending.append({"kind": "open", "symbol": dec.symbol, "strike": short, "long_strike": long_,
+                                "expiry": expiry, "side": typ, "decision": dec})
+                continue
             pick = journal.entry_contract(dec, team.chains.get(dec.symbol))
             if not pick:
                 log.append(f"  SKIP  {dec.symbol} {dec.action.value}: no option >= Rs 2 with {min_days_to_expiry}+ days left")
-            if pick:
-                strike, expiry, _ = pick
-                side = "CALL" if dec.action.name == "BUY_CALL" else "PUT"
-                pending.append({"kind": "open", "symbol": dec.symbol, "strike": strike, "expiry": expiry,
-                                "side": side, "decision": dec})
+                continue
+            strike, expiry, _ = pick
+            side = "CALL" if dec.action.name == "BUY_CALL" else "PUT"
+            pending.append({"kind": "open", "symbol": dec.symbol, "strike": strike, "expiry": expiry,
+                            "side": side, "decision": dec})
         for o in pending:
             what = o["reason"] if o["kind"] == "close" else o["decision"].action.value
-            log.append(f"  ORDER {o['kind'].upper():<5} {o['symbol']} {o['strike']:g} {o['side'][0]}E "
-                       f"({what}) -> next open")
+            legs = f"{o['strike']:g}" + (f"/{o['long_strike']:g}" if o.get("long_strike") else "")
+            verb = "SELL SPREAD" if o.get("long_strike") and o["kind"] == "open" else o["kind"].upper()
+            log.append(f"  ORDER {verb} {o['symbol']} {legs} {o['side'][0]}E ({what}) -> next open")
         if verbose:
             print(f"{d} done", file=sys.stderr)
 
@@ -235,6 +376,7 @@ def run_backtest(
     md = journal.to_markdown(dict(DEFAULT_WEIGHTS))
     md = md.replace("# Sentiment agents: paper options journal",
                     f"# Backtest {days[0]} to {days[-1]} ({len(days)} trading days)", 1)
+    md += "\n" + period_table(journal.closed)
     names = list(DEFAULT_WEIGHTS)
     md += "\n## Weights over time (after each day's review)\n\n"
     md += "| Date | Closed | Wins | " + " | ".join(names) + " |\n|---|---:|---:|" + "---:|" * len(names) + "\n"

@@ -45,7 +45,7 @@ def test_option_build_up_quadrants():
 def test_all_bullish_inputs_buy_call():
     s = snap(call=leg(1000, 100, chg=1), put=leg(1600, 500, chg=-1))
     d = StockSentimentAgent("TEST").decide(s, [NewsItem("TEST shares rally on record profit")], MarketContext(0.8))
-    assert d.action is Action.BUY_CALL and d.coverage == 0.75  # no price history -> no trend
+    assert d.action is Action.BUY_CALL and d.coverage == 1.0  # no price history: trend and levels not counted
 
 
 def test_all_bearish_inputs_buy_put():

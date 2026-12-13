@@ -136,6 +136,17 @@ def price_trend(closes: list[float], weight: float) -> SignalComponent | None:
     return SignalComponent("trend", score, weight, f"{label}: 5d avg {gap:+.1f}% vs 20d, 20d return {ret20:+.1f}%")
 
 
+def chart_levels(bars, chain, weight: float) -> SignalComponent | None:
+    """Where price sits against the levels a trader marks (see ``levels.py``)."""
+    from stock_agents.sentiment.levels import mark_chart, read_markers
+
+    m = mark_chart(bars or [], chain)
+    if m is None:
+        return None
+    score, reason = read_markers(m)
+    return SignalComponent("levels", score, weight, reason)
+
+
 def iv_skew(snap: StockSnapshot, today, weight: float) -> SignalComponent | None:
     """ATM put IV vs call IV. Puts priced richer than calls = traders paying up for
     protection (bearish); calls richer = demand for upside (bullish).

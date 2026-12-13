@@ -49,10 +49,11 @@ pytest
 
 Each stock gets its own `StockSentimentAgent` (`src/stock_agents/sentiment/`).
 It reads only the stock's option chain (nearest expiry), plus news and NIFTY/VIX.
-It scores five inputs from -1 (bearish) to +1 (bullish) and takes a weighted average:
+It first marks the daily chart the way a trader would (see below), then scores the inputs from -1 (bearish) to +1 (bullish) and takes a weighted average:
 
 | Input | Weight | Bullish when | Bearish when |
 |---|---|---|---|
+| `levels` | 0.35 | breakout above a marked level, price in a bullish order block or holding a rising trendline, more room to the next resistance than to the support behind it | breakdown below a level, bearish order block, stalling at a falling trendline, little room above |
 | `opt_build_up` | 0.20 | fresh OI is mostly call buying (premium up) or put writing (premium down) | mostly call writing or put buying |
 | `oi_flow` | 0.10 | more fresh put OI than call OI | more fresh call OI |
 | `pcr` | 0.10 | put-call ratio (OI) above 1; damped above 1.8 as crowded | PCR below 1 |
@@ -61,9 +62,19 @@ It scores five inputs from -1 (bearish) to +1 (bullish) and takes a weighted ave
 | `news` | 0.20 | headline tone positive (keyword lexicon; quote pages, tips and headlines not about the stock dropped) | headline tone negative |
 | `market` | 0.15 | NIFTY 50 up (fetched live); damped when India VIX > 20 | NIFTY down |
 
+**Chart markers** (`sentiment/levels.py`), from the stock's daily candles (NSE
+cash-market bhavcopy, last 60 sessions) and today's option chain: confirmed swing
+highs/lows, next-day floor pivots (P, R1/R2, S1/S2), today's high/low, 40-day
+high/low with 38.2/50/61.8% retracements, max call-OI and max put-OI strikes,
+trendlines through the last two higher lows (rising support) or lower highs
+(falling resistance) projected to today, and order blocks (last opposite candle
+before a 1.5-ATR move, dropped once price closes through). The decision's
+reason names the level it reacted to and the nearest support and resistance.
+All thresholds are guesses for the backtest to judge.
+
 **IV filter:** no option is bought when the stock's ATM implied volatility is in
 the top 20% of its 20-day range (options expensive); the call becomes HOLD.
-Trend and IV history come from NSE's daily F&O files of the last ~20 sessions
+Candles, trend and IV history come from NSE's daily cash and F&O files of the last ~60 sessions
 (downloaded once and cached in `snapshots/bhavcopy`; `--no-history` skips them).
 
 Score >= +0.25 is **BUY CALL**, <= -0.25 is **BUY PUT**, otherwise **HOLD**.

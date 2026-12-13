@@ -24,6 +24,7 @@ from stock_agents.data.models import OptionChain, OptionLeg, OptionStrike, Stock
 
 ARCHIVE = "https://nsearchives.nseindia.com"
 FO_URL = ARCHIVE + "/content/fo/BhavCopy_NSE_FO_0_0_0_{d:%Y%m%d}_F_0000.csv.zip"
+CM_URL = ARCHIVE + "/content/cm/BhavCopy_NSE_CM_0_0_0_{d:%Y%m%d}_F_0000.csv.zip"
 INDEX_URL = ARCHIVE + "/content/indices/ind_close_all_{d:%d%m%Y}.csv"
 HEADERS = {
     "User-Agent": (
@@ -141,6 +142,21 @@ def lot_sizes(text: str) -> dict[str, int]:
     return out
 
 
+def equity_bars(text: str) -> dict[str, tuple[float, float, float, float]]:
+    """(open, high, low, close) per stock from the cash-market bhavcopy (EQ series only)."""
+    reader = csv.DictReader(io.StringIO(text))
+    reader.fieldnames = [f.strip() for f in reader.fieldnames or []]
+    out: dict[str, tuple[float, float, float, float]] = {}
+    for r in reader:
+        if _s(r, "SctySrs", "SERIES").upper() != "EQ":
+            continue
+        c = _f(r, "ClsPric", "CLOSE")
+        if c:
+            out[_s(r, "TckrSymb", "SYMBOL")] = (_f(r, "OpnPric", "OPEN") or c, _f(r, "HghPric", "HIGH") or c,
+                                               _f(r, "LwPric", "LOW") or c, c)
+    return out
+
+
 def underlying_closes(text: str) -> dict[str, float]:
     reader = csv.DictReader(io.StringIO(text))
     reader.fieldnames = [f.strip() for f in reader.fieldnames or []]
@@ -218,6 +234,13 @@ class BhavcopyArchive:
 
     def fo(self, d: date) -> str | None:
         return self._fetch(FO_URL.format(d=d), f"fo_{d:%Y%m%d}.csv")
+
+    def cm(self, d: date) -> str | None:
+        """Cash-market (equity) bhavcopy: each stock's daily open/high/low/close."""
+        try:
+            return self._fetch(CM_URL.format(d=d), f"cm_{d:%Y%m%d}.csv")
+        except requests.RequestException:
+            return None
 
     def indices(self, d: date) -> str | None:
         try:

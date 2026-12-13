@@ -140,7 +140,7 @@ def test_daily_review_updates_weights_used_next_day(tmp_path):
     assert "REVIEW no trades closed today" in text and "REVIEW WIN AAA 100 CE" in text
     assert "changed: opt_build_up 0.2->0.206" in text
     rows = (tmp_path / "weights_history.csv").read_text().splitlines()
-    assert rows[0].startswith("date,closed,wins,opt_build_up") and rows[2].startswith("2026-12-08,1,1,0.206")
+    assert rows[0].startswith("date,closed,wins,levels,opt_build_up") and rows[2].startswith("2026-12-08,1,1,0.35,0.206")
     assert "## Weights over time" in (tmp_path / "BACKTEST.md").read_text()
 
 

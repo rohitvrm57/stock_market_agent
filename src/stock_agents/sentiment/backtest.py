@@ -31,6 +31,7 @@ from pathlib import Path
 import stock_agents.agents  # noqa: F401  (registers agents)
 from stock_agents.core.registry import get_agent
 from stock_agents.data.bhavcopy import (
+    equity_bars,
     BhavcopyArchive,
     BhavcopyDaySource,
     parse_index_close,
@@ -207,7 +208,7 @@ def run_backtest(
     min_days_to_expiry: int = 7,
     max_hold_days: int | None = None,
     invert: frozenset[str] = frozenset(),
-    warmup_days: int = 40,
+    warmup_days: int = 90,
     disable: frozenset[str] = frozenset(),
     iv_filter: bool = True,
     strategy: str = "buy",          # "buy" (buy ATM option) or "spread" (sell a credit spread)
@@ -239,6 +240,9 @@ def run_backtest(
         spots = underlying_closes(text)
         lots = lot_sizes(text)
         history.add_day(d, spots, chains)  # today's close is known at decision time
+        cm = archive.cm(d) if hasattr(archive, "cm") else None
+        if cm:
+            history.add_bars(d, equity_bars(cm))  # today's candle, for the chart markers
         source = BhavcopyDaySource(chains)
         market = None
         idx = archive.indices(d)

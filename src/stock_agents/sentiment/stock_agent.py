@@ -10,6 +10,7 @@ from stock_agents.sentiment.models import Action, Decision, MarketContext, NewsI
 
 # GUESS: starting weights, to be tuned once there is history to backtest against.
 DEFAULT_WEIGHTS: dict[str, float] = {
+    "levels": 0.35,        # chart markers: S/R, pivots, trendlines, fib, max-OI strikes, order blocks
     "opt_build_up": 0.20,  # call/put buying vs writing (premium vs OI change)
     "oi_flow": 0.10,       # fresh put OI vs fresh call OI
     "pcr": 0.10,           # put-call ratio on OI
@@ -49,6 +50,9 @@ class StockSentimentAgent:
         today = today or _date.today()
         w = self.weights
         candidates = [
+            # A trader marks the chart first: support/resistance, trendlines, order blocks.
+            signals.chart_levels(history.bars(self.symbol, today, 60) if history else [], snap.chain,
+                                 w.get("levels", 0)),
             signals.option_build_up(snap, w.get("opt_build_up", 0)),
             signals.option_writing_flow(snap, w.get("oi_flow", 0)),
             signals.put_call_ratio(snap, w.get("pcr", 0)),
@@ -62,7 +66,10 @@ class StockSentimentAgent:
             if c.name in self.invert:
                 c.score = -c.score
                 c.reason += " [read inverted]"
-        total_weight = sum(v for v in w.values() if v > 0)
+        # Chart inputs need enough past sessions (none with --no-history, few in the first weeks
+        # of a backtest). Too little history is not missing data, so don't count them against coverage.
+        needs_history = {c for c in ("levels", "trend") if not any(x.name == c for x in comps)}
+        total_weight = sum(v for k, v in w.items() if v > 0 and k not in needs_history)
         used = sum(c.weight for c in comps)
         score = sum(c.score * c.weight for c in comps) / used if used else 0.0
         coverage = used / total_weight if total_weight else 0.0

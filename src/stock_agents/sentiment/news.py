@@ -86,7 +86,22 @@ class GoogleNewsRSS:
         resp = requests.get(self.URL.format(q=q), timeout=self.timeout,
                             headers={"User-Agent": "Mozilla/5.0"})
         resp.raise_for_status()
-        return parse_rss(resp.text)[: self.max_items]
+        items = [n for n in parse_rss(resp.text) if not is_quote_page(n)]
+        return items[: self.max_items]
+
+
+# Google News also returns stock quote / chart pages. They carry no news, so drop them.
+_QUOTE_PAGE = re.compile(
+    r"(share|stock) price|price today|live (share|stock)|stock quote|\bquote\b|\bchart\b|"
+    r"price target today|\bNSE:|share price live",
+    re.I,
+)
+_QUOTE_SOURCES = {"scanx", "scanx.trade", "yahoo finance"}
+
+
+def is_quote_page(item: NewsItem) -> bool:
+    src = item.source.lower()
+    return bool(_QUOTE_PAGE.search(item.headline)) or any(q == src or src.startswith(q) for q in _QUOTE_SOURCES)
 
 
 def parse_rss(xml_text: str) -> list[NewsItem]:

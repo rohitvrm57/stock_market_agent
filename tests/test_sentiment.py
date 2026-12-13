@@ -184,3 +184,52 @@ def test_cli_daily_writes_journal(tmp_path, capsys):
     assert "## Signal weights" in md and "TATASTEEL" in md
     assert main(["journal", "--journal-dir", str(tmp_path)]) == 0
     assert "Open paper positions" in capsys.readouterr().out
+
+
+# ---- bhavcopy futures + news filter ------------------------------------------
+from stock_agents.data.bhavcopy import BhavcopyFutures, WithBhavcopyFutures, parse_bhavcopy  # noqa: E402
+from stock_agents.sentiment.news import is_quote_page  # noqa: E402
+
+UDIFF = """TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,XpryDt,FininstrmActlXpryDt,StrkPric,OptnTp,FinInstrmNm,OpnPric,HghPric,LwPric,ClsPric,LastPric,PrvsClsgPric,UndrlygPric,SttlmPric,OpnIntrst,ChngInOpnIntrst,TtlTradgVol,TtlTrfVal,TtlNbOfTxsExctd,SsnId,NewBrdLotQty,Rmks,Rsvd1,Rsvd2,Rsvd3,Rsvd4
+2026-12-11,2026-12-11,FO,NSE,STF,1,,SBIN,,2027-01-27,2027-01-27,,,SBIN27JANFUT,1150,1160,1140,1155,1155,1145,1141,1155,5000,100,900,0,0,F1,750,,,,,
+2026-12-11,2026-12-11,FO,NSE,STF,2,,SBIN,,2026-12-29,2026-12-29,,,SBIN29DECFUT,1145,1152,1130,1150,1150,1140,1141,1150,90000000,1500000,45000,0,0,F1,750,,,,,
+2026-12-11,2026-12-11,FO,NSE,STO,3,,SBIN,,2026-12-29,2026-12-29,1100,PE,SBIN29DEC1100PE,5,6,4,5,5,6,1141,5,100,10,999999,0,0,F1,750,,,,,
+2026-12-11,2026-12-11,FO,NSE,IDF,4,,NIFTY,,2026-12-29,2026-12-29,,,NIFTY29DECFUT,1,1,1,1,1,1,1,1,1,1,1,0,0,F1,75,,,,,
+"""
+OLD = """INSTRUMENT,SYMBOL,EXPIRY_DT,STRIKE_PR,OPTION_TYP,OPEN,HIGH,LOW,CLOSE,SETTLE_PR,CONTRACTS,VAL_INLAKH,OPEN_INT,CHG_IN_OI,TIMESTAMP,
+FUTSTK,INFY,29-Dec-2026,0,XX,1850,1860,1820,1830,1830,3000,0,200000,-5000,11-DEC-2026,
+"""
+
+
+def test_parse_udiff_bhavcopy_picks_near_month_stock_future():
+    q = parse_bhavcopy(UDIFF)
+    assert set(q) == {"SBIN"}
+    f = q["SBIN"]
+    assert f.expiry == "2026-12-29" and f.last_price == 1150 and f.open_interest == 90000000
+    assert f.change_in_oi == 1500000 and f.volume == 45000 and (f.open, f.high, f.low) == (1145, 1152, 1130)
+    assert round(f.pct_change, 3) == round((1150 - 1140) / 1140 * 100, 3)
+
+
+def test_parse_old_bhavcopy():
+    f = parse_bhavcopy(OLD)["INFY"]
+    assert f.last_price == 1830 and f.change_in_oi == -5000 and f.pct_change == 0.0  # no prev close column
+
+
+def test_bhavcopy_walks_back_over_holidays_and_fills_future(tmp_path):
+    from datetime import date
+
+    (tmp_path / "fo_bhav_20261211.csv").write_text(UDIFF)  # Friday
+    bc = BhavcopyFutures(cache_dir=tmp_path, on_date=date(2026, 12, 13), max_days_back=0)
+    bc._download = lambda d, orig=bc._download: orig(d) if d == date(2026, 12, 11) else None
+    bc.max_days_back = 3
+    src = WithBhavcopyFutures(FixtureSource(SAMPLE), bc)
+    snap = src.snapshot("SBIN")
+    assert bc.trade_date == date(2026, 12, 11)
+    assert snap.future.open_interest == 90000000 and snap.chain is not None
+    assert src.snapshot("INFY").future.last_price == 1850  # not in bhavcopy: keeps original
+
+
+def test_quote_pages_filtered():
+    assert is_quote_page(NewsItem("SBI Share Price Today Live Updates", "ET"))
+    assert is_quote_page(NewsItem("State Bank of India (SBIN.NS)", "Yahoo Finance"))
+    assert not is_quote_page(NewsItem("SBI raises Rs 10,000 crore via bonds", "Mint"))

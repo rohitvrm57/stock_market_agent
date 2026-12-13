@@ -29,13 +29,21 @@ def make_source(args):
         return FixtureSource(args.from_dir)
     from stock_agents.data.nse import NSEClient
 
-    return NSEClient(delay=args.delay, save_dir=args.save_raw)
+    source = NSEClient(delay=args.delay, save_dir=args.save_raw)
+    if args.futures == "bhavcopy":
+        # NSE's live futures quote endpoint is gone; use the end-of-day F&O bhavcopy.
+        from stock_agents.data.bhavcopy import BhavcopyFutures, WithBhavcopyFutures
+
+        return WithBhavcopyFutures(source, BhavcopyFutures(cache_dir=args.save_raw))
+    return source
 
 
 def add_source_args(sp) -> None:
     sp.add_argument("--from-dir", help="Replay saved raw NSE JSON instead of calling NSE")
     sp.add_argument("--save-raw", help="Save raw NSE JSON per symbol to this directory")
     sp.add_argument("--delay", type=float, default=0.4, help="Seconds between NSE calls")
+    sp.add_argument("--futures", choices=("bhavcopy", "nse"), default="bhavcopy",
+                    help="Futures data: end-of-day F&O bhavcopy (default) or NSE live quote (endpoint removed)")
     sp.add_argument("--json", action="store_true", help="Print JSON instead of a table")
     sp.add_argument("-v", "--verbose", action="store_true")
 

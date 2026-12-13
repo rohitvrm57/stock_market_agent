@@ -81,11 +81,11 @@ guesses, not backtested; the journal below adjusts the weights over time.
    and `journal/journal.json` (state). `journal/` is git-ignored.
 
 No schedule is switched on. To run it every weekday after market close
-(4:15 PM IST), add a cron line on a machine in India (NSE blocks most cloud IPs,
+(7:30 PM IST, after the bhavcopy is out), add a cron line on a machine in India (NSE blocks most cloud IPs,
 so GitHub Actions runners usually cannot fetch NSE data):
 
 ```
-15 16 * * 1-5  /path/to/stock_market_agent/scripts/daily.sh --nifty-change 0
+30 19 * * 1-5  /path/to/stock_market_agent/scripts/daily.sh --nifty-change 0
 ```
 
 `--nifty-change` is entered by hand for now (GUESS: fetching it is a follow-up);
@@ -95,6 +95,11 @@ leave it out to skip the market signal.
 
 The default source is the NSE website's own JSON endpoints (`src/stock_agents/data/nse.py`).
 
+- **Futures data comes from the end-of-day F&O bhavcopy** (`src/stock_agents/data/bhavcopy.py`,
+  `--futures bhavcopy`, the default), because NSE removed the live `/api/quote-derivative`
+  endpoint in Dec 2026. It is published after market close (usually by 6-7 PM IST), so
+  `being_sold`, the `build_up` and `candle` signals reflect the last completed session.
+  Run `daily` in the evening. Options data and NIFTY/VIX are still fetched live.
 - **No API key needed**, but the endpoints are unofficial and change without notice.
 - Live check on 2026-12-14: the option chain (`option-chain-v3`) and F&O list
   (`master-quote`) work, but `quote-derivative` (futures) returns 404. Until a

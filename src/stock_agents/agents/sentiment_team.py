@@ -31,8 +31,16 @@ class SentimentTeam(Agent):
         journal: PaperJournal | None = None,
         verbose: bool = False,
         invert: frozenset[str] = frozenset(),
+        history=None,  # stock_agents.sentiment.history.History
+        today=None,
+        iv_filter: bool = True,
     ):
+        self.iv_filter = iv_filter
+        from datetime import date
+
         self.invert = frozenset(invert)
+        self.history = history
+        self.today = today or date.today()
         self.news = news or NoNews()
         self.market = market
         self.journal = journal
@@ -44,7 +52,10 @@ class SentimentTeam(Agent):
         self.chains: dict[str, OptionChain] = {}  # used by the journal to price option trades
 
     def make_agent(self, symbol: str) -> StockSentimentAgent:
-        return StockSentimentAgent(symbol, weights=dict(self.weights), invert=self.invert)
+        agent = StockSentimentAgent(symbol, weights=dict(self.weights), invert=self.invert)
+        if not self.iv_filter:
+            agent.max_iv_rank = None
+        return agent
 
     def run(self, source: MarketDataSource, symbols: list[str] | None = None) -> AgentResult:
         symbols = symbols or source.fo_symbols()
@@ -62,7 +73,16 @@ class SentimentTeam(Agent):
             except Exception as e:  # news is optional; decide without it
                 headlines = []
                 notes.append(f"{sym}: news unavailable ({e})")
-            self.decisions.append(self.make_agent(sym).decide(snap, headlines, self.market))
+            if self.history is not None and snap.chain:
+                # Today's live close and IV join the stored history before deciding.
+                from stock_agents.sentiment.volatility import atm_iv
+
+                self.history.add_close(sym, self.today, snap.chain.underlying_price)
+                iv = atm_iv(snap.chain, self.today)
+                if iv:
+                    self.history.add_iv(sym, self.today, iv)
+            self.decisions.append(self.make_agent(sym).decide(
+                snap, headlines, self.market, history=self.history, today=self.today))
             if snap.chain:
                 self.chains[sym] = snap.chain
             if self.journal and (lesson := self.journal.last_lesson(sym)):

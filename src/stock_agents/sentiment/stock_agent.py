@@ -10,12 +10,15 @@ from stock_agents.sentiment.models import Action, Decision, MarketContext, NewsI
 
 # GUESS: starting weights, to be tuned once there is history to backtest against.
 DEFAULT_WEIGHTS: dict[str, float] = {
-    "opt_build_up": 0.30,  # call/put buying vs writing (premium vs OI change)
-    "oi_flow": 0.20,       # fresh put OI vs fresh call OI
-    "pcr": 0.15,           # put-call ratio on OI
-    "news": 0.20,          # headline tone
-    "market": 0.15,        # NIFTY direction (damped when VIX is high)
+    "opt_build_up": 0.20,  # call/put buying vs writing (premium vs OI change)
+    "oi_flow": 0.10,       # fresh put OI vs fresh call OI
+    "pcr": 0.10,           # put-call ratio on OI
+    "trend": 0.20,         # the stock's own 5/20-day price trend
+    "iv_skew": 0.15,       # ATM put IV vs call IV
+    "news": 0.15,          # headline tone
+    "market": 0.10,        # NIFTY direction (damped when VIX is high)
 }
+MAX_IV_RANK = 0.8  # GUESS: don't buy options when IV is in the top 20% of its 20-day range
 
 
 @dataclass
@@ -31,13 +34,19 @@ class StockSentimentAgent:
     put_threshold: float = -0.25
     min_coverage: float = 0.4  # HOLD when less than this share of the weight had data
     invert: frozenset[str] = frozenset()  # experiment: read these signals the opposite way
+    max_iv_rank: float | None = MAX_IV_RANK
 
     def decide(
         self,
         snap: StockSnapshot,
         news: list[NewsItem] | None = None,
         market: MarketContext | None = None,
+        history=None,  # stock_agents.sentiment.history.History, for trend and IV rank
+        today=None,
     ) -> Decision:
+        from datetime import date as _date
+
+        today = today or _date.today()
         w = self.weights
         candidates = [
             signals.option_build_up(snap, w.get("opt_build_up", 0)),
@@ -45,6 +54,8 @@ class StockSentimentAgent:
             signals.put_call_ratio(snap, w.get("pcr", 0)),
             signals.news_sentiment(news or [], w.get("news", 0)),
             signals.market_trend(market, w.get("market", 0)),
+            signals.price_trend(history.closes(self.symbol, today, 20) if history else [], w.get("trend", 0)),
+            signals.iv_skew(snap, today, w.get("iv_skew", 0)),
         ]
         comps = [c for c in candidates if c is not None and c.weight > 0]
         for c in comps:
@@ -64,4 +75,11 @@ class StockSentimentAgent:
             action = Action.BUY_PUT
         else:
             action = Action.HOLD
+        if action is not Action.HOLD and self.max_iv_rank is not None and history is not None:
+            rank = signals.iv_rank(history.ivs(self.symbol, today, 20))
+            if rank is not None and rank > self.max_iv_rank:
+                comps.append(signals.SignalComponent(
+                    "iv_filter", 0.0, 0.0,
+                    f"IV rank {rank:.0%} of 20-day range: options expensive, {action.value} skipped"))
+                action = Action.HOLD
         return Decision(self.symbol, action, score, coverage, comps)

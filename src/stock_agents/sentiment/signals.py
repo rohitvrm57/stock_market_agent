@@ -119,3 +119,42 @@ def market_trend(ctx: MarketContext | None, weight: float) -> SignalComponent | 
             score *= 0.5
             reason += " (high, read damped)"
     return SignalComponent("market", score, weight, reason)
+
+
+def price_trend(closes: list[float], weight: float) -> SignalComponent | None:
+    """Stock's own trend from daily closes: 5-day vs 20-day average, plus the 20-day return.
+
+    GUESS: a 2% gap between the averages, or a 6% 20-day move, is a full-strength read.
+    """
+    if len(closes) < 20:
+        return None
+    sma5, sma20 = sum(closes[-5:]) / 5, sum(closes[-20:]) / 20
+    gap = (sma5 / sma20 - 1) * 100
+    ret20 = (closes[-1] / closes[-20] - 1) * 100
+    score = _clamp(0.6 * math.tanh(gap / 2.0) + 0.4 * math.tanh(ret20 / 6.0))
+    label = "uptrend" if score > 0.1 else "downtrend" if score < -0.1 else "no clear trend"
+    return SignalComponent("trend", score, weight, f"{label}: 5d avg {gap:+.1f}% vs 20d, 20d return {ret20:+.1f}%")
+
+
+def iv_skew(snap: StockSnapshot, today, weight: float) -> SignalComponent | None:
+    """ATM put IV vs call IV. Puts priced richer than calls = traders paying up for
+    protection (bearish); calls richer = demand for upside (bullish).
+
+    GUESS: a 5-point IV gap is a full-strength read.
+    """
+    from stock_agents.sentiment.volatility import atm_ivs
+
+    civ, piv = atm_ivs(snap.chain, today)
+    if not civ or not piv:
+        return None
+    gap = (piv - civ) * 100  # vol points
+    score = _clamp(-gap / 5.0)
+    return SignalComponent("iv_skew", score, weight, f"ATM IV call {civ:.0%} vs put {piv:.0%} ({gap:+.1f} pts put-call)")
+
+
+def iv_rank(ivs: list[float]) -> float | None:
+    """Where today's IV sits in its recent range: 0 = cheapest, 1 = most expensive."""
+    if len(ivs) < 10:
+        return None
+    lo, hi = min(ivs), max(ivs)
+    return 0.5 if hi == lo else (ivs[-1] - lo) / (hi - lo)

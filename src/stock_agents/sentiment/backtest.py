@@ -109,6 +109,9 @@ def run_backtest(
     min_days_to_expiry: int = 7,
     max_hold_days: int | None = None,
     invert: frozenset[str] = frozenset(),
+    warmup_days: int = 40,
+    disable: frozenset[str] = frozenset(),
+    iv_filter: bool = True,
 ) -> tuple[PaperJournal, list[str]]:
     jdir = Path(journal_dir)
     jdir.mkdir(parents=True, exist_ok=True)
@@ -116,9 +119,14 @@ def run_backtest(
     journal = PaperJournal(jdir / "journal.json", take_profit, stop_loss)
     log: list[str] = []
 
+    # Warm-up: price/IV history from the sessions before the start (no trading).
+    from stock_agents.sentiment.history import history_from_archive
+
+    history = history_from_archive(archive, start, warmup_days, min_days_to_expiry)
+    log.append(f"Warm-up history: {history.days()} sessions before {start}")
     days: list[date] = []
     pending: list[dict] = []  # orders decided on the previous day, filled at today's open
-    history: list[dict] = []  # weights after each day's review
+    weight_history: list[dict] = []  # weights after each day's review
     for d, text in trading_days(archive, start, end):
         days.append(d)
         open_time = datetime.combine(d, time(9, 15), IST).isoformat(timespec="minutes")
@@ -126,6 +134,7 @@ def run_backtest(
         chains = parse_option_bhavcopy(text, d, min_days_to_expiry)
         quotes = parse_option_quotes(text)
         spots = underlying_closes(text)
+        history.add_day(d, spots, chains)  # today's close is known at decision time
         source = BhavcopyDaySource(chains)
         market = None
         idx = archive.indices(d)
@@ -166,11 +175,11 @@ def run_backtest(
         closed_today = [t for t in journal.closed if t.exit_time[:10] == d.isoformat()]
         weights = journal.learned_weights(dict(DEFAULT_WEIGHTS))
         review = [f"  REVIEW {t.lesson}" for t in closed_today] or ["  REVIEW no trades closed today"]
-        prev = history[-1]["weights"] if history else dict(DEFAULT_WEIGHTS)
+        prev = weight_history[-1]["weights"] if weight_history else dict(DEFAULT_WEIGHTS)
         moved = [f"{k} {prev[k]:g}->{v:g}" for k, v in weights.items() if v != prev.get(k)]
         review.append("  WEIGHTS for the next decisions: " + ", ".join(f"{k} {v:g}" for k, v in weights.items())
                       + (f"  (changed: {'; '.join(moved)})" if moved else "  (unchanged)"))
-        history.append({"date": d.isoformat(), "weights": weights, "closed": len(closed_today),
+        weight_history.append({"date": d.isoformat(), "weights": weights, "closed": len(closed_today),
                         "wins": sum(t.outcome == "WIN" for t in closed_today)})
 
         # 4. Decide on today's close with the reviewed weights; orders go to tomorrow's open.
@@ -179,7 +188,10 @@ def run_backtest(
         chosen = list(dict.fromkeys(r.symbol for rows in picks.rankings.values() for r in rows))
         picked = set(chosen)
         chosen += [s for s in journal.open if s not in picked]
-        team = get_agent("sentiment", news=NoNews(), market=market, journal=journal, invert=invert)
+        team = get_agent("sentiment", news=NoNews(), market=market, journal=journal, invert=invert,
+                         history=history, today=d,
+                         weights={k: (0.0 if k in disable else v) for k, v in DEFAULT_WEIGHTS.items()},
+                         iv_filter=iv_filter)
         team.run(source, chosen)
         log[-1] += f"  picks: {', '.join(sorted(picked)) or 'none'}"
         for dec in team.decisions:
@@ -226,14 +238,14 @@ def run_backtest(
     md += "\n## Weights over time (after each day's review)\n\n"
     md += "| Date | Closed | Wins | " + " | ".join(names) + " |\n|---|---:|---:|" + "---:|" * len(names) + "\n"
     md += "".join(f"| {h['date']} | {h['closed']} | {h['wins']} | " + " | ".join(f"{h['weights'][n]:g}" for n in names)
-                  + " |\n" for h in history)
+                  + " |\n" for h in weight_history)
     (jdir / "weights_history.csv").write_text(
         "date,closed,wins," + ",".join(names) + "\n"
         + "".join(f"{h['date']},{h['closed']},{h['wins']}," + ",".join(f"{h['weights'][n]:g}" for n in names) + "\n"
-                  for h in history))
+                  for h in weight_history))
     md += "\n## Day by day\n\n```" + "\n".join(log) + "\n```\n"
     md += ("\nNo lookahead: each day's decisions used only that day's close and earlier trades,"
            " and were filled at the next day's opening premium.\n"
-           "Limits: news is off (no history); targets/stops are checked on closing premiums only.\n")
+           "Limits: news is off (no history); if a day touched both stop and target, the stop is assumed.\n")
     (jdir / "BACKTEST.md").write_text(md)
     return journal, log

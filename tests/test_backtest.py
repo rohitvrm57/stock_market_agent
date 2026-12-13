@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 
 from stock_agents.data.bhavcopy import parse_index_close, parse_option_bhavcopy
 from stock_agents.sentiment.backtest import run_backtest
@@ -99,7 +99,7 @@ def test_no_lookahead(tmp_path):
         OrderedArchive.loaded = []
         _, log = run_backtest(arch, date(2026, 12, 7), date(2026, 12, 8), tmp_path / str(px))
         logs.append(log[: log.index(next(line for line in log if "Tue 08 Dec" in line))])
-        assert OrderedArchive.loaded == [date(2026, 12, 7), date(2026, 12, 8)]
+        assert [x for x in OrderedArchive.loaded if x >= date(2026, 12, 7)] == [date(2026, 12, 7), date(2026, 12, 8)]
     assert logs[0] == logs[1]  # day 1 identical regardless of day 2
 
 
@@ -138,9 +138,9 @@ def test_daily_review_updates_weights_used_next_day(tmp_path):
                                 date(2026, 12, 7), date(2026, 12, 8), tmp_path)
     text = "\n".join(log)
     assert "REVIEW no trades closed today" in text and "REVIEW WIN AAA 100 CE" in text
-    assert "changed: opt_build_up 0.3->0.309" in text
+    assert "changed: opt_build_up 0.2->0.206" in text
     rows = (tmp_path / "weights_history.csv").read_text().splitlines()
-    assert rows[0].startswith("date,closed,wins,opt_build_up") and rows[2].startswith("2026-12-08,1,1,0.309")
+    assert rows[0].startswith("date,closed,wins,opt_build_up") and rows[2].startswith("2026-12-08,1,1,0.206")
     assert "## Weights over time" in (tmp_path / "BACKTEST.md").read_text()
 
 
@@ -157,7 +157,7 @@ def test_next_day_decisions_use_reviewed_weights(tmp_path, monkeypatch):
 
     monkeypatch.setattr(sentiment_team.SentimentTeam, "__init__", spy)
     test_daily_review_updates_weights_used_next_day(tmp_path)
-    assert seen[0]["opt_build_up"] == 0.3 and seen[1]["opt_build_up"] == 0.309
+    assert seen[0]["opt_build_up"] == 0.2 and seen[1]["opt_build_up"] == 0.206
 
 
 def test_expiry_day_rolls_new_trades_and_settles_old(tmp_path):
@@ -248,3 +248,24 @@ def test_max_hold_days_time_exit(tmp_path):
     assert "A" in j.open
     settle_day(j, q, {}, date(2026, 12, 9), "o", "c", {"A": 3}, max_hold_days=3)
     assert j.closed[0].exit_reason == "time exit after 3 days" and j.closed[0].exit_price == 10.5
+
+
+def test_warmup_history_comes_only_from_days_before_start(tmp_path):
+    import stock_agents.sentiment.history as hist
+
+    seen = []
+    orig = hist.History.add_day
+
+    def spy(self, d, spots, chains):
+        seen.append(d)
+        orig(self, d, spots, chains)
+
+    hist.History.add_day = spy
+    try:
+        warm = {date(2026, 12, 1) + timedelta(days=i): day("x", 100, [
+            row((date(2026, 12, 1) + timedelta(days=i)).isoformat(), "AAA", "2026-12-29", 100, "CE", 5, 5, 100 + i,
+                10, 0, 1)]) for i in range(7)}
+        run_backtest(FakeArchive(warm), date(2026, 12, 7), date(2026, 12, 7), tmp_path, warmup_days=6)
+    finally:
+        hist.History.add_day = orig
+    assert seen and max(seen) <= date(2026, 12, 7) and all(s >= date(2026, 12, 1) for s in seen)

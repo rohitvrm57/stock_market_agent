@@ -22,7 +22,7 @@
       "openInterest": 6000,
       "changeinOpenInterest": -400.0,
       "totalTradedVolume": 12000,
-      "lastPrice": 12,
+      "lastPrice": 6,
       "change": -1.0
      }
     },
@@ -40,7 +40,7 @@
       "openInterest": 6000,
       "changeinOpenInterest": -40.0,
       "totalTradedVolume": 1200.0,
-      "lastPrice": 12,
+      "lastPrice": 6,
       "change": -1.0
      }
     },
@@ -58,7 +58,7 @@
       "openInterest": 6000,
       "changeinOpenInterest": -400.0,
       "totalTradedVolume": 12000,
-      "lastPrice": 12,
+      "lastPrice": 6,
       "change": -1.0
      }
     },
@@ -76,7 +76,7 @@
       "openInterest": 6000,
       "changeinOpenInterest": -40.0,
       "totalTradedVolume": 1200.0,
-      "lastPrice": 12,
+      "lastPrice": 6,
       "change": -1.0
      }
     },
@@ -94,7 +94,7 @@
       "openInterest": 6000,
       "changeinOpenInterest": -400.0,
       "totalTradedVolume": 12000,
-      "lastPrice": 12,
+      "lastPrice": 6,
       "change": -1.0
      }
     },
@@ -112,7 +112,7 @@
       "openInterest": 6000,
       "changeinOpenInterest": -40.0,
       "totalTradedVolume": 1200.0,
-      "lastPrice": 12,
+      "lastPrice": 6,
       "change": -1.0
      }
     },
@@ -130,7 +130,7 @@
       "openInterest": 6000,
       "changeinOpenInterest": -400.0,
       "totalTradedVolume": 12000,
-      "lastPrice": 12,
+      "lastPrice": 6,
       "change": -1.0
      }
     },
@@ -148,7 +148,7 @@
       "openInterest": 6000,
       "changeinOpenInterest": -40.0,
       "totalTradedVolume": 1200.0,
-      "lastPrice": 12,
+      "lastPrice": 6,
       "change": -1.0
      }
     },
@@ -166,7 +166,7 @@
       "openInterest": 6000,
       "changeinOpenInterest": -400.0,
       "totalTradedVolume": 12000,
-      "lastPrice": 12,
+      "lastPrice": 6,
       "change": -1.0
      }
     },
@@ -184,7 +184,7 @@
       "openInterest": 6000,
       "changeinOpenInterest": -40.0,
       "totalTradedVolume": 1200.0,
-      "lastPrice": 12,
+      "lastPrice": 6,
       "change": -1.0
      }
     }

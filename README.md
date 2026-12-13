@@ -53,11 +53,18 @@ It scores five inputs from -1 (bearish) to +1 (bullish) and takes a weighted ave
 
 | Input | Weight | Bullish when | Bearish when |
 |---|---|---|---|
-| `opt_build_up` | 0.30 | fresh OI is mostly call buying (premium up) or put writing (premium down) | mostly call writing (premium down) or put buying (premium up) |
-| `oi_flow` | 0.20 | more fresh put OI than call OI | more fresh call OI |
-| `pcr` | 0.15 | put-call ratio (OI) above 1; damped above 1.8 as crowded | PCR below 1 |
-| `news` | 0.20 | headline tone positive (keyword lexicon; quote/chart pages dropped) | headline tone negative |
-| `market` | 0.15 | NIFTY 50 up (fetched live); damped when India VIX > 20 | NIFTY down |
+| `opt_build_up` | 0.20 | fresh OI is mostly call buying (premium up) or put writing (premium down) | mostly call writing or put buying |
+| `oi_flow` | 0.10 | more fresh put OI than call OI | more fresh call OI |
+| `pcr` | 0.10 | put-call ratio (OI) above 1; damped above 1.8 as crowded | PCR below 1 |
+| `trend` | 0.20 | stock's 5-day average above its 20-day average, 20-day return up | the reverse |
+| `iv_skew` | 0.15 | ATM call IV above put IV (demand for upside) | put IV above call IV (paying up for protection) |
+| `news` | 0.15 | headline tone positive (keyword lexicon; quote/chart pages dropped) | headline tone negative |
+| `market` | 0.10 | NIFTY 50 up (fetched live); damped when India VIX > 20 | NIFTY down |
+
+**IV filter:** no option is bought when the stock's ATM implied volatility is in
+the top 20% of its 20-day range (options expensive); the call becomes HOLD.
+Trend and IV history come from NSE's daily F&O files of the last ~20 sessions
+(downloaded once and cached in `snapshots/bhavcopy`; `--no-history` skips them).
 
 Score >= +0.25 is **BUY CALL**, <= -0.25 is **BUY PUT**, otherwise **HOLD**.
 Missing inputs are skipped and their weight is shared out; if under 40% of the

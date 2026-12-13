@@ -48,6 +48,9 @@ def add_sentiment_args(sp) -> None:
                     help="NIFTY 50 %% change today (default: fetched live from NSE)")
     sp.add_argument("--vix", type=float, help="India VIX level (default: fetched live with NIFTY)")
     sp.add_argument("--no-market", action="store_true", help="Skip the NIFTY/VIX market signal")
+    sp.add_argument("--no-history", action="store_true",
+                    help="Skip price trend / IV rank (they need ~20 past sessions of NSE daily files)")
+    sp.add_argument("--cache-dir", default="snapshots/bhavcopy", help="Where downloaded NSE daily files are kept")
 
 
 def make_sentiment_team(args, journal=None, source=None):
@@ -72,7 +75,18 @@ def make_sentiment_team(args, journal=None, source=None):
             market = fetch_market_context(source)
         except Exception as e:  # the market signal is optional
             print(f"NIFTY/VIX unavailable: {e}", file=sys.stderr)
-    return get_agent("sentiment", news=news, market=market, journal=journal, verbose=args.verbose)
+    history = None
+    if source is not None and not args.no_history and not getattr(args, "from_dir", None):
+        from datetime import date
+
+        from stock_agents.data.bhavcopy import BhavcopyArchive
+        from stock_agents.sentiment.history import history_from_archive
+
+        history = history_from_archive(BhavcopyArchive(args.cache_dir), date.today(), verbose=args.verbose)
+        if args.verbose:
+            print(f"history: {history.days()} past sessions loaded", file=sys.stderr)
+    return get_agent("sentiment", news=news, market=market, journal=journal, verbose=args.verbose,
+                     history=history)
 
 
 def print_decisions(team) -> None:
@@ -140,8 +154,12 @@ def main(argv: list[str] | None = None) -> int:
     bt.add_argument("--stop-loss", type=float, default=20.0)
     bt.add_argument("--min-days-to-expiry", type=int, default=7, help="Roll new trades to next month inside this")
     bt.add_argument("--max-hold-days", type=int, help="Experiment: close at the close after N trading days")
-    bt.add_argument("--invert", nargs="+", default=[], choices=["opt_build_up", "oi_flow", "pcr", "market"],
+    sig_names = ["opt_build_up", "oi_flow", "pcr", "trend", "iv_skew", "market"]
+    bt.add_argument("--invert", nargs="+", default=[], choices=sig_names,
                     help="Experiment: read these signals the opposite way")
+    bt.add_argument("--disable", nargs="+", default=[], choices=sig_names + ["news"],
+                    help="Experiment: switch these signals off (weight 0)")
+    bt.add_argument("--no-iv-filter", action="store_true", help="Experiment: allow buying when IV rank is high")
     bt.add_argument("-v", "--verbose", action="store_true")
 
     args = p.parse_args(argv)
@@ -157,7 +175,8 @@ def main(argv: list[str] | None = None) -> int:
         journal, log = run_backtest(
             BhavcopyArchive(args.cache_dir), start, end, args.journal_dir, args.top, tuple(args.rank),
             args.take_profit, args.stop_loss, args.verbose, args.min_days_to_expiry,
-            args.max_hold_days, frozenset(args.invert),
+            args.max_hold_days, frozenset(args.invert), disable=frozenset(args.disable),
+            iv_filter=not args.no_iv_filter,
         )
         print("\n".join(log))
         print("\n" + journal.report())

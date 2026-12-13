@@ -5,7 +5,12 @@ trades, and the step-based weight updates.
 No lookahead: days are loaded one at a time, in order. On each day the agents
 see only that day's bhavcopy (and index close) and weights learned from trades
 already closed; the next day's file is not even downloaded until the day's
-decisions and trades are done. Later days only settle open trades.
+decisions are made.
+
+Fills are strict: end-of-day data is only out after the close, so a decision
+made on day D's data is filled at the NEXT trading day's opening premium (both
+new entries and "agent flipped" exits). Target, stop-loss and expiry exits are
+checked against each day's closing premium.
 
 Limits of end-of-day replay:
 * news headlines can't be rebuilt for past days, so the news signal is off;
@@ -19,8 +24,15 @@ import sys
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
+import stock_agents.agents  # noqa: F401  (registers agents)
 from stock_agents.core.registry import get_agent
-from stock_agents.data.bhavcopy import BhavcopyArchive, BhavcopyDaySource, parse_index_close, parse_option_bhavcopy
+from stock_agents.data.bhavcopy import (
+    BhavcopyArchive,
+    BhavcopyDaySource,
+    parse_index_close,
+    parse_open_premiums,
+    parse_option_bhavcopy,
+)
 from stock_agents.sentiment.journal import PaperJournal
 from stock_agents.sentiment.models import MarketContext
 from stock_agents.sentiment.news import NoNews
@@ -58,37 +70,88 @@ def run_backtest(
     log: list[str] = []
 
     days: list[date] = []
+    pending: list[dict] = []  # orders decided on the previous day, filled at today's open
     for d, text in trading_days(archive, start, end):
         days.append(d)
-        now = datetime.combine(d, time(15, 30), IST).isoformat(timespec="minutes")
-        source = BhavcopyDaySource(parse_option_bhavcopy(text, d))
+        open_time = datetime.combine(d, time(9, 15), IST).isoformat(timespec="minutes")
+        close_time = datetime.combine(d, time(15, 30), IST).isoformat(timespec="minutes")
+        chains = parse_option_bhavcopy(text, d)
+        source = BhavcopyDaySource(chains)
         market = None
         idx = archive.indices(d)
         if idx:
             nifty, vix = parse_index_close(idx)
             if nifty is not None:
                 market = MarketContext(nifty, vix)
+        log.append(f"\n=== {d:%a %d %b %Y}"
+                   + (f"  NIFTY {market.index_pct_change:+.2f}%" if market else "  (no NIFTY data)")
+                   + (f" VIX {market.india_vix:.2f}" if market and market.india_vix else ""))
 
+        # 1. Fill yesterday's orders at today's opening premium.
+        events: list[str] = []
+        if pending:
+            opens = parse_open_premiums(text)
+            for o in pending:
+                px = opens.get((o["symbol"], o["strike"], o["expiry"], o["side"]))
+                if o["kind"] == "close":
+                    if o["symbol"] in journal.open and px:
+                        events.append(journal.close(o["symbol"], px, open_time, o["reason"] + ", filled at open"))
+                    elif o["symbol"] in journal.open:
+                        events.append(f"UNFILLED close {o['symbol']}: contract did not trade at the open")
+                elif o["symbol"] not in journal.open:
+                    if px:
+                        ch = chains.get(o["symbol"])
+                        events.append(journal.open_trade(o["decision"], o["strike"], o["expiry"], px,
+                                                         ch.underlying_price if ch else 0.0, open_time)
+                                      + " [filled at open]")
+                    else:
+                        events.append(f"UNFILLED {o['decision'].action.value} {o['symbol']} {o['strike']:g}: "
+                                      "contract did not trade at the open")
+            pending = []
+
+        # 2. Targets, stops and expiry at today's close.
+        events += journal.update([], chains, now=close_time, today=d)
+
+        # 3. Decide on today's close; orders go to tomorrow's open.
         picker = get_agent("options-activity", top=top, rankings=rankings)
         picks = picker.run(source)
         chosen = list(dict.fromkeys(r.symbol for rows in picks.rankings.values() for r in rows))
         picked = set(chosen)
         chosen += [s for s in journal.open if s not in picked]
-
         team = get_agent("sentiment", news=NoNews(), market=market, journal=journal)
         team.run(source, chosen)
-        events = journal.update(team.decisions, team.chains, now=now, today=d, entry_symbols=picked)
-
-        log.append(f"\n=== {d:%a %d %b %Y}"
-                   + (f"  NIFTY {market.index_pct_change:+.2f}%" if market else "  (no NIFTY data)")
-                   + f"  picks: {', '.join(sorted(picked)) or 'none'}")
+        log[-1] += f"  picks: {', '.join(sorted(picked)) or 'none'}"
         for dec in team.decisions:
             top_reasons = "; ".join(c.reason for c in sorted(dec.components, key=lambda c: -abs(c.score * c.weight))[:2])
             log.append(f"  {dec.symbol:<12} {dec.action.value:<8} {dec.score:+.2f}  {top_reasons}")
         log += [f"  {e}" for e in events]
-        if verbose:
-            print("\n".join(log[-(len(team.decisions) + len(events) + 1):]), file=sys.stderr)
 
+        flipping = set()
+        for pos, dec in journal.flips(team.decisions):
+            pending.append({"kind": "close", "symbol": pos.symbol, "strike": pos.strike, "expiry": pos.expiry,
+                            "side": pos.side, "reason": f"agent flipped to {dec.action.value}"})
+            flipping.add(pos.symbol)
+        for dec in team.decisions:
+            if dec.symbol not in picked:
+                continue  # dropped out of the picks: exits only
+            if not (journal.wants_entry(dec, picked) or dec.symbol in flipping):
+                continue
+            pick = journal.entry_contract(dec, team.chains.get(dec.symbol))
+            if pick:
+                strike, expiry, _ = pick
+                side = "CALL" if dec.action.name == "BUY_CALL" else "PUT"
+                pending.append({"kind": "open", "symbol": dec.symbol, "strike": strike, "expiry": expiry,
+                                "side": side, "decision": dec})
+        for o in pending:
+            what = o["reason"] if o["kind"] == "close" else o["decision"].action.value
+            log.append(f"  ORDER {o['kind'].upper():<5} {o['symbol']} {o['strike']:g} {o['side'][0]}E "
+                       f"({what}) -> next open")
+        if verbose:
+            print(f"{d} done", file=sys.stderr)
+
+    if pending:
+        log.append("\nOrders still waiting for the next session's open: "
+                   + ", ".join(f"{o['kind']} {o['symbol']}" for o in pending))
     if not days:
         raise RuntimeError(f"No F&O bhavcopy found between {start} and {end}")
     journal.save()
@@ -96,7 +159,8 @@ def run_backtest(
     md = md.replace("# Sentiment agents: paper options journal",
                     f"# Backtest {days[0]} to {days[-1]} ({len(days)} trading days)", 1)
     md += "\n## Day by day\n\n```" + "\n".join(log) + "\n```\n"
-    md += ("\nNo lookahead: each day's decisions used only that day's close and earlier trades.\n"
-           "Limits: news is off (no history); entries/exits use closing premiums only.\n")
+    md += ("\nNo lookahead: each day's decisions used only that day's close and earlier trades,"
+           " and were filled at the next day's opening premium.\n"
+           "Limits: news is off (no history); targets/stops are checked on closing premiums only.\n")
     (jdir / "BACKTEST.md").write_text(md)
     return journal, log

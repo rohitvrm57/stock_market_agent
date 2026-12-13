@@ -110,6 +110,23 @@ def parse_option_bhavcopy(text: str, trade_date: date) -> dict[str, OptionChain]
     return chains
 
 
+def parse_open_premiums(text: str) -> dict[tuple[str, float, str, str], float]:
+    """Opening premium per stock option contract: (symbol, strike, expiry 'DD-Mon-YYYY', 'CALL'/'PUT')."""
+    reader = csv.DictReader(io.StringIO(text))
+    reader.fieldnames = [f.strip() for f in reader.fieldnames or []]
+    out = {}
+    for r in reader:
+        if _s(r, "FinInstrmTp", "INSTRUMENT").upper() not in STOCK_OPTIONS:
+            continue
+        px = _f(r, "OpnPric", "OPEN")
+        if px <= 0:
+            continue  # contract did not trade
+        side = "CALL" if _s(r, "OptnTp", "OPTION_TYP").upper().startswith("C") else "PUT"
+        out[(_s(r, "TckrSymb", "SYMBOL"), _f(r, "StrkPric", "STRIKE_PR"),
+             _display_expiry(_s(r, "XpryDt", "EXPIRY_DT")), side)] = px
+    return out
+
+
 def _display_expiry(s: str) -> str:
     d = _date(s)
     return d.strftime("%d-%b-%Y") if d else s

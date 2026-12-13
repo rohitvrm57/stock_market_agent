@@ -177,28 +177,60 @@ class PaperJournal:
                 events.append(f"MARK  {pos.contract} {pos.entry_price:g}->{price:g} ({move:+.1f}%)")
 
         for d in decisions:
+            if not self.wants_entry(d, entry_symbols):
+                continue
             chain = chains.get(d.symbol)
-            if d.action is Action.HOLD or d.symbol in self.open or not chain or not chain.strikes:
+            pick = self.entry_contract(d, chain)
+            if pick is None:
+                if chain and chain.strikes:
+                    events.append(f"SKIP  {d.symbol} {d.action.value}: no traded premium")
                 continue
-            if entry_symbols is not None and d.symbol not in entry_symbols:
-                continue  # dropped out of the scanner's picks: manage exits only
-            side = "CALL" if d.action is Action.BUY_CALL else "PUT"
-            # At-the-money strike of the nearest expiry, with a traded premium.
-            expiry = min({st.expiry for st in chain.strikes}, key=lambda e: _expiry_date(e) or datetime.max.date())
-            cands = [st for st in chain.strikes if st.expiry == expiry
-                     and (st.call if side == "CALL" else st.put).last_price > 0]
-            if not cands:
-                events.append(f"SKIP  {d.symbol} {d.action.value}: no traded premium")
-                continue
-            st = min(cands, key=lambda x: abs(x.strike - chain.underlying_price))
-            premium = (st.call if side == "CALL" else st.put).last_price
-            pos = Position(
-                d.symbol, side, st.strike, st.expiry, premium, chain.underlying_price, now, round(d.score, 4),
-                [{"name": c.name, "score": round(c.score, 4), "reason": c.reason} for c in d.components],
-            )
-            self.open[d.symbol] = pos
-            events.append(f"OPEN  {d.action.value} {pos.contract} @ {premium:g} (paper) on score {d.score:+.2f}")
+            strike, expiry, premium = pick
+            events.append(self.open_trade(d, strike, expiry, premium, chain.underlying_price, now))
         return events
+
+    # ---- building blocks (also used by the backtest to fill at the next open) ----
+    def wants_entry(self, d: Decision, entry_symbols: set[str] | None = None) -> bool:
+        if d.action is Action.HOLD or d.symbol in self.open:
+            return False
+        return entry_symbols is None or d.symbol in entry_symbols  # dropped stocks: exits only
+
+    def flips(self, decisions: list[Decision]) -> list[tuple[Position, Decision]]:
+        """Open trades whose agent now makes the opposite call."""
+        out = []
+        for d in decisions:
+            pos = self.open.get(d.symbol)
+            if pos and ((pos.side == "CALL" and d.action is Action.BUY_PUT) or
+                        (pos.side == "PUT" and d.action is Action.BUY_CALL)):
+                out.append((pos, d))
+        return out
+
+    @staticmethod
+    def entry_contract(d: Decision, chain: OptionChain | None) -> tuple[float, str, float] | None:
+        """At-the-money strike of the nearest expiry with a traded premium: (strike, expiry, premium)."""
+        if not chain or not chain.strikes or d.action is Action.HOLD:
+            return None
+        side_call = d.action is Action.BUY_CALL
+        expiry = min({st.expiry for st in chain.strikes}, key=lambda e: _expiry_date(e) or datetime.max.date())
+        cands = [st for st in chain.strikes if st.expiry == expiry
+                 and (st.call if side_call else st.put).last_price > 0]
+        if not cands:
+            return None
+        st = min(cands, key=lambda x: abs(x.strike - chain.underlying_price))
+        return st.strike, st.expiry, (st.call if side_call else st.put).last_price
+
+    def open_trade(self, d: Decision, strike: float, expiry: str, premium: float, underlying: float,
+                   now: str) -> str:
+        side = "CALL" if d.action is Action.BUY_CALL else "PUT"
+        pos = Position(
+            d.symbol, side, strike, expiry, premium, underlying, now, round(d.score, 4),
+            [{"name": c.name, "score": round(c.score, 4), "reason": c.reason} for c in d.components],
+        )
+        self.open[d.symbol] = pos
+        return f"OPEN  {d.action.value} {pos.contract} @ {premium:g} (paper) on score {d.score:+.2f}"
+
+    def close(self, symbol: str, price: float, now: str, reason: str) -> str:
+        return self._close(self.open[symbol], price, now, reason)
 
     def _close(self, pos: Position, price: float, now: str, reason: str) -> str:
         pnl = (price - pos.entry_price) / pos.entry_price * 100  # bought option: P&L on premium

@@ -9,8 +9,9 @@ HDR = ("TradDt,BizDt,Sgmt,Src,FinInstrmTp,FinInstrmId,ISIN,TckrSymb,SctySrs,Xpry
        "Rsvd1,Rsvd2,Rsvd3,Rsvd4")
 
 
-def row(d, sym, exp, k, typ, close, prev, spot, oi, doi, vol, inst="STO"):
-    return (f"{d},{d},FO,NSE,{inst},1,,{sym},,{exp},{exp},{k},{typ},X,{close},{close},{close},{close},"
+def row(d, sym, exp, k, typ, close, prev, spot, oi, doi, vol, inst="STO", opn=None):
+    opn = close if opn is None else opn
+    return (f"{d},{d},FO,NSE,{inst},1,,{sym},,{exp},{exp},{k},{typ},X,{opn},{close},{close},{close},"
             f"{close},{prev},{spot},{close},{oi},{doi},{vol},0,0,F1,100,,,,,")
 
 
@@ -50,21 +51,24 @@ class FakeArchive:
         return None
 
 
-def test_backtest_replays_days_and_trades(tmp_path):
-    # Day 1: AAA call buying (bullish) -> BUY CALL 100 CE at 5. Day 2: premium 7 (+40%) -> target hit.
+def test_backtest_fills_at_next_open_and_settles(tmp_path):
+    # Day 1 close: AAA call buying (bullish) -> order BUY CALL 100 CE for the next open.
+    # Day 2: opens at 5.5 (fill), closes at 7.7 (+40%) -> target hit at the close.
     d1 = day("2026-12-07", 100, [
         row("2026-12-07", "AAA", "2026-12-29", 100, "CE", 5, 4, 100, 1000, 800, 5000),
         row("2026-12-07", "AAA", "2026-12-29", 100, "PE", 4, 4.5, 100, 2000, 100, 6000),
     ])
     d2 = day("2026-12-08", 103, [
-        row("2026-12-08", "AAA", "2026-12-29", 100, "CE", 7, 5, 103, 1500, 500, 4000),
+        row("2026-12-08", "AAA", "2026-12-29", 100, "CE", 7.7, 5, 103, 1500, 500, 4000, opn=5.5),
         row("2026-12-08", "AAA", "2026-12-29", 100, "PE", 3, 4, 103, 2100, 100, 3000),
     ])
     arch = FakeArchive({date(2026, 12, 7): d1, date(2026, 12, 8): d2})
     journal, log = run_backtest(arch, date(2026, 12, 5), date(2026, 12, 9), tmp_path)
     text = "\n".join(log)
-    assert "OPEN  BUY CALL AAA 100 CE 29-Dec-2026 @ 5" in text
-    assert journal.closed and journal.closed[0].outcome == "WIN" and journal.closed[0].pnl_pct == 40.0
+    assert "ORDER OPEN  AAA 100 CE (BUY CALL) -> next open" in text
+    assert "OPEN  BUY CALL AAA 100 CE 29-Dec-2026 @ 5.5 (paper)" in text  # not day 1's close of 5
+    t = journal.closed[0]
+    assert t.entry_price == 5.5 and t.exit_price == 7.7 and t.outcome == "WIN" and t.entry_time.startswith("2026-12-08T09:15")
     md = (tmp_path / "BACKTEST.md").read_text()
     assert "# Backtest 2026-12-07 to 2026-12-08 (2 trading days)" in md and "| opt_build_up |" in md
 
@@ -97,3 +101,25 @@ def test_no_lookahead(tmp_path):
         logs.append(log[: log.index(next(line for line in log if "Tue 08 Dec" in line))])
         assert OrderedArchive.loaded == [date(2026, 12, 7), date(2026, 12, 8)]
     assert logs[0] == logs[1]  # day 1 identical regardless of day 2
+
+
+def test_flip_exits_and_reverses_at_next_open(tmp_path):
+    bull = lambda dt, ce_open=None: [  # noqa: E731  call buying
+        row(dt, "AAA", "2026-12-29", 100, "CE", 5, 4, 100, 1000, 800, 5000, opn=ce_open),
+        row(dt, "AAA", "2026-12-29", 100, "PE", 4, 4.5, 100, 2000, 100, 6000),
+    ]
+    bear = [  # call writing + put buying, premiums barely moved vs entry
+        row("2026-12-08", "AAA", "2026-12-29", 100, "CE", 4.9, 5, 100, 1000, 900, 5000, opn=5),
+        row("2026-12-08", "AAA", "2026-12-29", 100, "PE", 4.2, 4, 100, 500, 900, 6000),
+    ]
+    d3 = [
+        row("2026-12-09", "AAA", "2026-12-29", 100, "CE", 4.6, 4.9, 100, 1000, 10, 5000, opn=4.8),
+        row("2026-12-09", "AAA", "2026-12-29", 100, "PE", 4.4, 4.2, 100, 500, 10, 6000, opn=4.3),
+    ]
+    arch = FakeArchive({date(2026, 12, 7): day("2026-12-07", 100, bull("2026-12-07")),
+                        date(2026, 12, 8): day("2026-12-08", 100, bear),
+                        date(2026, 12, 9): day("2026-12-09", 100, d3)})
+    journal, log = run_backtest(arch, date(2026, 12, 7), date(2026, 12, 9), tmp_path)
+    t = journal.closed[0]
+    assert t.side == "CALL" and t.exit_price == 4.8 and "flipped to BUY PUT, filled at open" in t.exit_reason
+    assert journal.open["AAA"].side == "PUT" and journal.open["AAA"].entry_price == 4.3

@@ -94,6 +94,25 @@ fetch NSE data). Example, every weekday at 3:00 PM IST:
 0 15 * * 1-5  /path/to/stock_market_agent/scripts/daily.sh
 ```
 
+## Backtest (replay past days, no lookahead)
+
+```bash
+stock-agents backtest --start 2026-12-07 --end 2026-12-11   # writes journal_backtest/BACKTEST.md
+```
+
+Rebuilds each past day's option chains from NSE's daily F&O bhavcopy (close
+premium, premium change, OI, OI change, volume, underlying close) and NIFTY/VIX
+from the daily index close file, then runs the scanner, one agent per stock,
+the paper trades and the weight steps, one day at a time:
+
+- Days load in order; the agents decide on day D's close using only day D's data
+  and weights learned from trades already closed.
+- Orders decided on day D are filled at day D+1's **opening** premium (entries and
+  "agent flipped" exits), since end-of-day data is only out after the close.
+- Targets, stops and expiry are checked on each day's closing premium (intraday
+  highs/lows are not seen). News is off: past headlines can't be rebuilt.
+- Uses a separate journal (`journal_backtest/`, wiped at the start of each run).
+
 ## Data source and limits
 
 The default source is the NSE website's own JSON endpoints (`src/stock_agents/data/nse.py`).

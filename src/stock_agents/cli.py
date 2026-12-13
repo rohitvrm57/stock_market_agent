@@ -13,7 +13,7 @@ from stock_agents.core.registry import get_agent
 
 TITLES = {
     "put_volume": "Top by put volume (most put contracts traded)",
-    "being_sold": "Top being sold (futures price down + OI up, by volume)",
+    "being_sold": "Top being sold (call writing dominates, by call volume)",
     "put_writing": "Top by put writing (fresh put OI added)",
     "all_writing": "Top by option writing (fresh put + call OI added)",
     "buy": "BUY",

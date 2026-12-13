@@ -11,6 +11,7 @@ class OptionLeg:
     change_in_oi: float = 0.0
     volume: float = 0.0
     last_price: float = 0.0
+    change: float = 0.0  # premium change on the day, in rupees
 
 
 @dataclass

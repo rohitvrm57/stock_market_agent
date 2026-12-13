@@ -8,10 +8,10 @@ schedule and combine their views (volume, order blocks, liquidity, ...).
 
 | Agent | What it ranks |
 |---|---|
-| `options-activity` | Top 3 stocks by **put volume** (put contracts traded, nearest expiry) and top 3 stocks **being sold** (near-month future down on the day with open interest rising, ranked by futures volume) |
-| `sentiment` | **One agent per stock** decides **BUY / SELL / HOLD** from market sentiment, with reasons. Signals only: it never places orders. |
+| `options-activity` | Top 3 stocks by **put volume** (put contracts traded, nearest expiry) and top 3 stocks **being sold** (options only: call writers dominate, i.e. more fresh call OI than put OI, ranked by call volume; a guess at "sold, not bought") |
+| `sentiment` | **One agent per stock** reads options sentiment and calls **BUY CALL / BUY PUT / HOLD**, with reasons. Paper signals only: it never places orders. |
 | `pipeline` | Runs `options-activity`, then a `sentiment` agent for each picked stock |
-| `daily` | The pipeline plus a **paper-trade journal**: opens/closes paper trades, notes what worked or went wrong, and steps each signal's weight up or down |
+| `daily` | The pipeline plus a **paper-trade journal** of option buys: notes what worked or went wrong, and steps each signal's weight up or down |
 | `journal` | Prints the current signal weights, lessons and open paper trades |
 
 Extra rankings for `options-activity`: `--rank put_writing` (fresh put OI added)
@@ -95,20 +95,13 @@ leave it out to skip the market signal.
 
 The default source is the NSE website's own JSON endpoints (`src/stock_agents/data/nse.py`).
 
-- **Futures data comes from the end-of-day F&O bhavcopy** (`src/stock_agents/data/bhavcopy.py`,
-  `--futures bhavcopy`, the default), because NSE removed the live `/api/quote-derivative`
-  endpoint in Dec 2026. It is published after market close (usually by 6-7 PM IST), so
-  `being_sold`, the `build_up` and `candle` signals reflect the last completed session.
-  Run `daily` in the evening. Options data and NIFTY/VIX are still fetched live.
 - **No API key needed**, but the endpoints are unofficial and change without notice.
-- Live check on 2026-12-14: the option chain (`option-chain-v3`) and F&O list
-  (`master-quote`) work, but `quote-derivative` (futures) returns 404. Until a
-  futures source is added, the **being sold** list comes back empty with a note;
-  the put-volume list still works.
+- Uses only options data: the F&O list (`master-quote`) and option chain
+  (`option-chain-v3`, nearest expiry), both confirmed working live on 2026-12-14.
 - NSE wants browser-like headers and cookies from its home page; the client handles that.
 - NSE throttles and often blocks cloud/datacenter IPs. Run from a home or office connection in India.
 - Calls are spaced out (`--delay`, default 0.4 s). A full scan of ~200 stocks is
-  ~600 calls, so a few minutes, not a 1-minute refresh.
+  ~400 calls, so a few minutes, not a 1-minute refresh.
 - For an every-minute feed, add a broker data source (Zerodha Kite, Upstox,
   Fyers, ...) implementing `MarketDataSource` in `src/stock_agents/data/base.py`.
   Those need API keys: put them in `.env` (git-ignored, see `.env.example`), never in code.

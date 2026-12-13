@@ -5,7 +5,7 @@ No API key is needed, but note the limits:
   unofficial, undocumented, and NSE changes them without notice.
 - NSE only serves them to a client that first loads the home page and keeps
   its cookies, and it blocks clients that call too fast. We pause between
-  calls (``delay`` seconds). A full scan of ~200 F&O stocks makes ~400-600
+  calls (``delay`` seconds). A full scan of ~200 F&O stocks makes ~400
   calls, so it takes a few minutes; it is not a one-minute refresh.
 - NSE often blocks cloud/datacenter IPs. Run this from a home or office
   connection in India.
@@ -103,21 +103,14 @@ class NSEClient:
 
     def snapshot(self, symbol: str) -> StockSnapshot:
         raw_chain = self._raw_option_chain(symbol)
-        # Futures are optional: /api/quote-derivative returned 404 on
-        # 2026-12-14, so a missing future must not drop the stock's options data.
-        try:
-            raw_fut = self._get("/api/quote-derivative", {"symbol": symbol})
-        except NSEError:
-            raw_fut = {}
         if self.save_dir:
             self.save_dir.mkdir(parents=True, exist_ok=True)
             (self.save_dir / f"{symbol}.json").write_text(
-                json.dumps({"option_chain": raw_chain, "derivatives": raw_fut})
+                json.dumps({"option_chain": raw_chain})
             )
         return StockSnapshot(
             symbol=symbol,
             chain=parse_option_chain(symbol, raw_chain),
-            future=parse_near_future(symbol, raw_fut),
         )
 
     def _raw_option_chain(self, symbol: str) -> dict:
@@ -139,6 +132,7 @@ def _leg(d: dict | None) -> OptionLeg:
         change_in_oi=float(d.get("changeinOpenInterest") or 0),
         volume=float(d.get("totalTradedVolume") or 0),
         last_price=float(d.get("lastPrice") or 0),
+        change=float(d.get("change") or 0),
     )
 
 

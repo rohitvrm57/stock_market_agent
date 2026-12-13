@@ -22,11 +22,11 @@ def test_put_volume_uses_nearest_expiry_only():
     assert top.score == 15000 * 5  # 5 strikes, next-month rows excluded
 
 
-def test_being_sold_needs_price_down_and_oi_up():
+def test_being_sold_is_call_writing_by_call_volume():
     res = run(("being_sold",))
-    # HDFCBANK: price up; SBIN: OI down -> excluded.
-    assert symbols(res, "being_sold") == ["TATASTEEL", "RELIANCE", "INFY"]
-    assert res.rankings["being_sold"][0].metrics["fut_volume"] == 80000
+    # RELIANCE/TATASTEEL: more put OI added than call; INFY: call OI fell.
+    assert symbols(res, "being_sold") == ["HDFCBANK", "SBIN"]
+    assert res.rankings["being_sold"][0].score == 12000 * 0.8 * 5
 
 
 def test_put_writing_excludes_put_unwinding():
@@ -42,7 +42,7 @@ def test_cli_prints_top3(capsys):
     assert "1. TATASTEEL" in out
 
 
-def test_nse_client_survives_missing_futures(monkeypatch):
+def test_nse_client_options_only(monkeypatch):
     import json
 
     from stock_agents.data.nse import NSEClient, NSEError
@@ -66,5 +66,4 @@ def test_nse_client_survives_missing_futures(monkeypatch):
 
     res = OptionsActivityAgent(top=3).run(client, ["SBIN"])
     assert symbols(res, "put_volume") == ["SBIN"]
-    assert res.rankings["being_sold"] == []
-    assert any("No futures data" in n for n in res.notes)
+    assert symbols(res, "being_sold") == ["SBIN"]

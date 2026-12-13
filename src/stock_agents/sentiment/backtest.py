@@ -18,8 +18,8 @@ and options cheaper than the journal's minimum premium.
 
 Limits of end-of-day replay:
 * news headlines can't be rebuilt for past days, so the news signal is off;
-* entries and exits use closing premiums only (no intraday highs/lows), so a
-  target or stop is only seen if the close crossed it.
+* the day's high/low don't say which came first, so when both the stop and
+  the target were touched the stop is assumed (conservative).
 """
 
 from __future__ import annotations

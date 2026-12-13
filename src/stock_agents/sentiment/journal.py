@@ -314,7 +314,7 @@ class PaperJournal:
             lines.append("No closed paper trades yet.")
         stats = self.input_stats()
         if stats:
-            lines.append("\nWeight steps per input (trades where it was part of the call):")
+            lines.append(f"\nWeight steps per input (last {self.window} closed trades where it was part of the call):")
             for name, st in sorted(stats.items(), key=lambda kv: -kv[1]["steps"]):
                 lines.append(f"  {name:<10} wins {st['wins']:.0f}  losses {st['losses']:.0f}  "
                              f"steps {st['steps']:+.0f}  weight x{self.multiplier(st['steps']):.2f}  "

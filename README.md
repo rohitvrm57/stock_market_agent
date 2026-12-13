@@ -8,7 +8,7 @@ schedule and combine their views (volume, order blocks, liquidity, ...).
 
 | Agent | What it ranks |
 |---|---|
-| `options-activity` | Top 3 stocks by **put volume** (put contracts traded, nearest expiry) and top 3 stocks **being sold** (near-month future down on the day with open interest rising, ranked by futures volume) |
+| `options-activity` | Top 3 stocks by **put volume** (put contracts traded, nearest expiry) and top 3 stocks **being sold** (options only: call writers dominate, i.e. more fresh call OI than put OI, ranked by call volume; a guess at "sold, not bought") |
 
 Extra rankings for `options-activity`: `--rank put_writing` (fresh put OI added)
 and `--rank all_writing` (fresh put + call OI added).
@@ -36,14 +36,12 @@ pytest
 The default source is the NSE website's own JSON endpoints (`src/stock_agents/data/nse.py`).
 
 - **No API key needed**, but the endpoints are unofficial and change without notice.
-- Live check on 2026-12-14: the option chain (`option-chain-v3`) and F&O list
-  (`master-quote`) work, but `quote-derivative` (futures) returns 404. Until a
-  futures source is added, the **being sold** list comes back empty with a note;
-  the put-volume list still works.
+- Uses only options data: the F&O list (`master-quote`) and option chain
+  (`option-chain-v3`, nearest expiry), both confirmed working live on 2026-12-14.
 - NSE wants browser-like headers and cookies from its home page; the client handles that.
 - NSE throttles and often blocks cloud/datacenter IPs. Run from a home or office connection in India.
 - Calls are spaced out (`--delay`, default 0.4 s). A full scan of ~200 stocks is
-  ~600 calls, so a few minutes, not a 1-minute refresh.
+  ~400 calls, so a few minutes, not a 1-minute refresh.
 - For an every-minute feed, add a broker data source (Zerodha Kite, Upstox,
   Fyers, ...) implementing `MarketDataSource` in `src/stock_agents/data/base.py`.
   Those need API keys: put them in `.env` (git-ignored, see `.env.example`), never in code.

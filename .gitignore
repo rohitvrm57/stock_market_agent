@@ -12,3 +12,4 @@ build/
 snapshots/
 # Paper-trade journal written by `stock-agents daily`
 journal/
+journal_backtest/

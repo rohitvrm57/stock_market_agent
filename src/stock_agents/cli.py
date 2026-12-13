@@ -129,7 +129,35 @@ def main(argv: list[str] | None = None) -> int:
     jr = sub.add_parser("journal", help="Show signal weights, lessons and open paper trades")
     jr.add_argument("--journal-dir", default="journal")
 
+    bt = sub.add_parser("backtest", help="Replay past days from NSE's F&O bhavcopy (separate journal)")
+    bt.add_argument("--start", help="First day, YYYY-MM-DD (default: 7 days before --end)")
+    bt.add_argument("--end", help="Last day, YYYY-MM-DD (default: yesterday)")
+    bt.add_argument("--top", type=int, default=3)
+    bt.add_argument("--rank", nargs="+", choices=RANKINGS, default=list(DEFAULT_RANKINGS))
+    bt.add_argument("--journal-dir", default="journal_backtest", help="Backtest journal (wiped at start)")
+    bt.add_argument("--cache-dir", default="snapshots/bhavcopy", help="Where downloaded bhavcopy files are kept")
+    bt.add_argument("--take-profit", type=float, default=30.0)
+    bt.add_argument("--stop-loss", type=float, default=20.0)
+    bt.add_argument("-v", "--verbose", action="store_true")
+
     args = p.parse_args(argv)
+
+    if args.agent == "backtest":
+        from datetime import date, timedelta
+
+        from stock_agents.data.bhavcopy import BhavcopyArchive
+        from stock_agents.sentiment.backtest import run_backtest
+
+        end = date.fromisoformat(args.end) if args.end else date.today() - timedelta(days=1)
+        start = date.fromisoformat(args.start) if args.start else end - timedelta(days=7)
+        journal, log = run_backtest(
+            BhavcopyArchive(args.cache_dir), start, end, args.journal_dir, args.top, tuple(args.rank),
+            args.take_profit, args.stop_loss, args.verbose,
+        )
+        print("\n".join(log))
+        print("\n" + journal.report())
+        print(f"\nWritten: {args.journal_dir}/BACKTEST.md")
+        return 0
 
     if args.agent == "journal":
         from stock_agents.sentiment.journal import PaperJournal

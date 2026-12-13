@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+dist/
+build/
+# Secrets: never commit API keys
+.env
+# Local data dumps
+snapshots/

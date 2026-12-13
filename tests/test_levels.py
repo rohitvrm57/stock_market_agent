@@ -41,7 +41,7 @@ def test_breakout_above_swing_high_is_bullish():
     closes = [100, 101, 103, 106, 104, 102, 101, 102, 103, 104, 103, 104, 105, 105.5, 105.5, 109]
     m = mark_chart(bars_from(closes))
     score, reason = read_markers(m)
-    assert score > 0 and "broke above" in reason
+    assert score > 0 and "closed above" in reason
 
 
 def test_breakdown_through_rising_trendline_is_bearish():
@@ -50,7 +50,7 @@ def test_breakdown_through_rising_trendline_is_bearish():
     m = mark_chart(bars_from(closes, spread=0.3))
     assert any(t.kind == "support" for t in m.trendlines)
     score, reason = read_markers(m)
-    assert score < 0 and ("below rising trendline" in reason or "broke below" in reason)
+    assert score < 0 and ("below rising trendline" in reason or "closed below" in reason)
 
 
 def test_option_oi_levels_marked():
@@ -76,7 +76,7 @@ def test_agent_uses_levels_from_history_without_lookahead():
     assert d.action is Action.BUY_CALL and d.components[0].name == "levels"
     # the day before the breakout must not see it
     d0 = agent.decide(StockSnapshot("X"), history=h, today=last - timedelta(days=1))
-    assert "broke above" not in d0.components[0].reason
+    assert "now support" not in d0.components[0].reason
 
 
 def test_equity_bars_eq_series_only():

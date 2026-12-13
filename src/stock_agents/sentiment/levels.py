@@ -198,10 +198,10 @@ def read_markers(m: Markers) -> tuple[float, str]:
     downs = [lv for lv in plain if pc is not None and pc >= lv.price > c + BREAK_ATR * a]
     if ups and not downs:
         lv = max(ups, key=lambda x: x.price)
-        parts.append((0.6, f"broke above {lv.source} {lv.price:.1f}"))
+        parts.append((0.6, f"closed above {lv.price:.1f} ({lv.source}), now support"))
     elif downs and not ups:
         lv = min(downs, key=lambda x: x.price)
-        parts.append((-0.6, f"broke below {lv.source} {lv.price:.1f}"))
+        parts.append((-0.6, f"closed below {lv.price:.1f} ({lv.source}), now resistance"))
 
     # 2. Order blocks: price back inside a zone that launched a strong move.
     for z in m.bull_blocks:

@@ -1,4 +1,4 @@
-"""Per-stock sentiment agents: one agent per stock decides BUY, SELL or HOLD.
+"""Per-stock options sentiment agents: one agent per stock decides BUY CALL, BUY PUT or HOLD.
 
 These agents only produce signals with reasons. They never place orders.
 """

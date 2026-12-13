@@ -60,6 +60,15 @@ def trading_days(archive: BhavcopyArchive, start: date, end: date):
         d += timedelta(days=1)
 
 
+MAX_CREDIT_SHARE = 0.6
+CORP_ACTION_MOVE = 0.30  # GUESS: spot >30% away from entry at expiry = split/bonus, strikes not comparable
+
+
+def _corporate_action(pos, spot: float) -> bool:
+    ref = pos.underlying_at_entry
+    return bool(ref) and abs(spot / ref - 1) > CORP_ACTION_MOVE
+
+
 def _intrinsic(opt_side: str, strike: float, spot: float) -> float:
     return round(max(0.0, spot - strike) if opt_side == "CALL" else max(0.0, strike - spot), 2)
 
@@ -104,6 +113,10 @@ def settle_day(journal: PaperJournal, quotes: dict, spots: dict[str, float], d: 
                 else:
                     pos.last_price, pos.last_marked = value, close_time
                     events.append(f"MARK  {pos.contract} credit {credit:g}, now {value:g} ({pos.pnl_pct:+.1f}% of risk)")
+            elif exp and d >= exp and sym in spots and _corporate_action(pos, spots[sym]):
+                events.append(journal.close(sym, pos.last_price if pos.last_price is not None else credit,
+                                            close_time, f"split/bonus suspected (spot {spots[sym]:g}): "
+                                            "closed at last mark"))
             elif exp and d >= exp and sym in spots:
                 value = round(_intrinsic(typ, ks, spots[sym]) - _intrinsic(typ, kl, spots[sym]), 2)
                 events.append(journal.close(sym, value, close_time, f"expired (spot {spots[sym]:g})"))
@@ -136,6 +149,9 @@ def settle_day(journal: PaperJournal, quotes: dict, spots: dict[str, float], d: 
             else:
                 pos.last_price, pos.last_marked = c, close_time
                 events.append(f"MARK  {pos.contract} {pos.entry_price:g}->{c:g} ({pos.pnl_pct:+.1f}%)")
+        elif exp and d >= exp and sym in spots and _corporate_action(pos, spots[sym]):
+            events.append(journal.close(sym, pos.last_price if pos.last_price is not None else pos.entry_price,
+                                        close_time, f"split/bonus suspected (spot {spots[sym]:g}): closed at last mark"))
         elif exp and d >= exp and sym in spots:
             events.append(journal.close(sym, _intrinsic(pos.side, pos.strike, spots[sym]), close_time,
                                         f"expired (spot {spots[sym]:g}), intrinsic value"))
@@ -279,7 +295,9 @@ def run_backtest(
                     events.append(f"UNFILLED close {sym}: contract did not trade today")
             elif sym not in journal.open:
                 if o.get("long_strike") is not None:
-                    if q and ql and 0 < q[0] - ql[0] < abs(o["strike"] - o["long_strike"]):
+                    # GUESS: a credit above 60% of the width means stale or deep in-the-money
+                    # quotes at the open, not a tradeable spread
+                    if q and ql and 0 < q[0] - ql[0] <= MAX_CREDIT_SHARE * abs(o["strike"] - o["long_strike"]):
                         cost = (leg_cost(q[0], lot, sell=True) + leg_cost(ql[0], lot, sell=False)) if with_costs else 0.0
                         events.append(journal.open_spread(o["decision"], o["strike"], o["long_strike"], o["expiry"],
                                                           q[0] - ql[0], spots.get(sym, 0.0), open_time, lot, cost)

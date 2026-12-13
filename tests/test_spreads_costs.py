@@ -80,3 +80,18 @@ def test_period_table_groups_by_quarter(tmp_path):
     j.close("AAA", 1.0, "2026-12-10T15:30", "test")
     md = period_table(j.closed)
     assert "| 2026 Q4 | 1 | 100% |" in md and "+250" in md
+
+
+def test_split_at_expiry_does_not_book_fake_profit(tmp_path):
+    j = PaperJournal(tmp_path / "j.json", 30, 20, None)
+    j.open_trade(Decision("H", Action.BUY_PUT, -0.5, 1.0, []), 1000, "30-Sep-2025", 29.35, 1950, "2025-09-20T09:15")
+    j.open["H"].last_price = 25.0
+    settle_day(j, {}, {"H": 951}, date(2025, 9, 30), "o", "c")  # stock halved by a bonus, strike not adjusted
+    t = j.closed[0]
+    assert t.exit_price == 25.0 and "split/bonus" in t.exit_reason
+
+
+def test_spread_risk_floor():
+    j = PaperJournal("/tmp/unused.json", 30, 20, None)
+    j.open_spread(Decision("R", Action.BUY_CALL, 0.5, 1, []), 100, 80, "29-Dec-2026", 19.9, 101, "t", 1, 0)
+    assert j.open["R"].max_risk == 5.0  # a quarter of the 20-point width, not 0.1

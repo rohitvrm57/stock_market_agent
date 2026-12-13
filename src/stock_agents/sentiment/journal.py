@@ -104,7 +104,10 @@ class Position:
     def max_risk(self) -> float:
         """Rupees at risk per lot: premium paid, or spread width minus credit."""
         if self.kind == "spread":
-            return max((abs(self.strike - self.long_strike) - self.entry_price) * self.lot, 1e-9)
+            width = abs(self.strike - self.long_strike)
+            # floor at a quarter of the width so a near-full-width credit (stale quotes) can't
+            # show a huge % on a tiny risk
+            return max(width - self.entry_price, 0.25 * width, 1e-9) * self.lot
         return self.entry_price * self.lot
 
     def pnl_rupees_at(self, price: float, extra_cost: float = 0.0) -> float:

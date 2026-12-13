@@ -1,0 +1,223 @@
+{
+ "option_chain": {
+  "records": {
+   "expiryDates": [
+    "30-Dec-2026",
+    "27-Jan-2027"
+   ],
+   "underlyingValue": 150,
+   "timestamp": "12-Dec-2026 15:30:00",
+   "data": [
+    {
+     "strikePrice": 144,
+     "expiryDate": "30-Dec-2026",
+     "CE": {
+      "openInterest": 5000,
+      "changeinOpenInterest": 1200.0,
+      "totalTradedVolume": 12000.0,
+      "lastPrice": 10
+     },
+     "PE": {
+      "openInterest": 6000,
+      "changeinOpenInterest": 1600.0,
+      "totalTradedVolume": 15000,
+      "lastPrice": 12
+     }
+    },
+    {
+     "strikePrice": 144,
+     "expiryDate": "27-Jan-2027",
+     "CE": {
+      "openInterest": 5000,
+      "changeinOpenInterest": 120.0,
+      "totalTradedVolume": 1200.0,
+      "lastPrice": 10
+     },
+     "PE": {
+      "openInterest": 6000,
+      "changeinOpenInterest": 160.0,
+      "totalTradedVolume": 1500.0,
+      "lastPrice": 12
+     }
+    },
+    {
+     "strikePrice": 147,
+     "expiryDate": "30-Dec-2026",
+     "CE": {
+      "openInterest": 5000,
+      "changeinOpenInterest": 1200.0,
+      "totalTradedVolume": 12000.0,
+      "lastPrice": 10
+     },
+     "PE": {
+      "openInterest": 6000,
+      "changeinOpenInterest": 1600.0,
+      "totalTradedVolume": 15000,
+      "lastPrice": 12
+     }
+    },
+    {
+     "strikePrice": 147,
+     "expiryDate": "27-Jan-2027",
+     "CE": {
+      "openInterest": 5000,
+      "changeinOpenInterest": 120.0,
+      "totalTradedVolume": 1200.0,
+      "lastPrice": 10
+     },
+     "PE": {
+      "openInterest": 6000,
+      "changeinOpenInterest": 160.0,
+      "totalTradedVolume": 1500.0,
+      "lastPrice": 12
+     }
+    },
+    {
+     "strikePrice": 150,
+     "expiryDate": "30-Dec-2026",
+     "CE": {
+      "openInterest": 5000,
+      "changeinOpenInterest": 1200.0,
+      "totalTradedVolume": 12000.0,
+      "lastPrice": 10
+     },
+     "PE": {
+      "openInterest": 6000,
+      "changeinOpenInterest": 1600.0,
+      "totalTradedVolume": 15000,
+      "lastPrice": 12
+     }
+    },
+    {
+     "strikePrice": 150,
+     "expiryDate": "27-Jan-2027",
+     "CE": {
+      "openInterest": 5000,
+      "changeinOpenInterest": 120.0,
+      "totalTradedVolume": 1200.0,
+      "lastPrice": 10
+     },
+     "PE": {
+      "openInterest": 6000,
+      "changeinOpenInterest": 160.0,
+      "totalTradedVolume": 1500.0,
+      "lastPrice": 12
+     }
+    },
+    {
+     "strikePrice": 153,
+     "expiryDate": "30-Dec-2026",
+     "CE": {
+      "openInterest": 5000,
+      "changeinOpenInterest": 1200.0,
+      "totalTradedVolume": 12000.0,
+      "lastPrice": 10
+     },
+     "PE": {
+      "openInterest": 6000,
+      "changeinOpenInterest": 1600.0,
+      "totalTradedVolume": 15000,
+      "lastPrice": 12
+     }
+    },
+    {
+     "strikePrice": 153,
+     "expiryDate": "27-Jan-2027",
+     "CE": {
+      "openInterest": 5000,
+      "changeinOpenInterest": 120.0,
+      "totalTradedVolume": 1200.0,
+      "lastPrice": 10
+     },
+     "PE": {
+      "openInterest": 6000,
+      "changeinOpenInterest": 160.0,
+      "totalTradedVolume": 1500.0,
+      "lastPrice": 12
+     }
+    },
+    {
+     "strikePrice": 156,
+     "expiryDate": "30-Dec-2026",
+     "CE": {
+      "openInterest": 5000,
+      "changeinOpenInterest": 1200.0,
+      "totalTradedVolume": 12000.0,
+      "lastPrice": 10
+     },
+     "PE": {
+      "openInterest": 6000,
+      "changeinOpenInterest": 1600.0,
+      "totalTradedVolume": 15000,
+      "lastPrice": 12
+     }
+    },
+    {
+     "strikePrice": 156,
+     "expiryDate": "27-Jan-2027",
+     "CE": {
+      "openInterest": 5000,
+      "changeinOpenInterest": 120.0,
+      "totalTradedVolume": 1200.0,
+      "lastPrice": 10
+     },
+     "PE": {
+      "openInterest": 6000,
+      "changeinOpenInterest": 160.0,
+      "totalTradedVolume": 1500.0,
+      "lastPrice": 12
+     }
+    }
+   ]
+  }
+ },
+ "derivatives": {
+  "stocks": [
+   {
+    "metadata": {
+     "instrumentType": "Stock Futures",
+     "expiryDate": "30-Dec-2026",
+     "lastPrice": 150,
+     "pChange": -2.1,
+     "numberOfContractsTraded": 80000
+    },
+    "marketDeptOrderBook": {
+     "tradeInfo": {
+      "openInterest": 200000,
+      "changeinOpenInterest": 20000
+     }
+    }
+   },
+   {
+    "metadata": {
+     "instrumentType": "Stock Options",
+     "expiryDate": "30-Dec-2026",
+     "lastPrice": 12,
+     "pChange": 5,
+     "numberOfContractsTraded": 999999
+    },
+    "marketDeptOrderBook": {
+     "tradeInfo": {
+      "openInterest": 1,
+      "changeinOpenInterest": 1
+     }
+    }
+   },
+   {
+    "metadata": {
+     "instrumentType": "Stock Futures",
+     "expiryDate": "27-Jan-2027",
+     "lastPrice": 150,
+     "pChange": -2.1,
+     "numberOfContractsTraded": 100
+    },
+    "marketDeptOrderBook": {
+     "tradeInfo": {
+      "openInterest": 10,
+      "changeinOpenInterest": 1
+     }
+    }
+   }
+  ]
+ }
+}

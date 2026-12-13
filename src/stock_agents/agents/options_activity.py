@@ -112,6 +112,8 @@ class OptionsActivityAgent(Agent):
             except Exception as e:  # one bad symbol should not stop the scan
                 failed.append(f"{sym}: {e}")
         notes = [f"Scanned {len(snaps)} of {len(symbols)} stocks."]
+        if "being_sold" in self.rankings and snaps and not any(s.future for s in snaps):
+            notes.append("No futures data from the source, so 'being sold' could not be ranked.")
         if failed:
             notes.append(f"{len(failed)} failed: " + "; ".join(failed[:5]) + (" ..." if len(failed) > 5 else ""))
         return AgentResult(

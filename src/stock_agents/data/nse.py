@@ -132,6 +132,7 @@ def _leg(d: dict | None) -> OptionLeg:
         change_in_oi=float(d.get("changeinOpenInterest") or 0),
         volume=float(d.get("totalTradedVolume") or 0),
         last_price=float(d.get("lastPrice") or 0),
+        change=float(d.get("change") or 0),
     )
 
 

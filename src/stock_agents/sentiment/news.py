@@ -70,7 +70,7 @@ class FixtureNews:
 class GoogleNewsRSS:
     """Recent headlines from the public Google News RSS search feed. No API key.
 
-    UNTESTED against the live feed (not reachable from the build machine).
+    Checked live on 2026-12-14; quote pages, trading tips and off-topic headlines are dropped.
     """
 
     URL = "https://news.google.com/rss/search?q={q}&hl=en-IN&gl=IN&ceid=IN:en"
@@ -86,7 +86,7 @@ class GoogleNewsRSS:
         resp = requests.get(self.URL.format(q=q), timeout=self.timeout,
                             headers={"User-Agent": "Mozilla/5.0"})
         resp.raise_for_status()
-        items = [n for n in parse_rss(resp.text) if not is_quote_page(n)]
+        items = [n for n in parse_rss(resp.text) if not is_quote_page(n) and is_relevant(n, symbol)]
         return items[: self.max_items]
 
 
@@ -102,6 +102,35 @@ _QUOTE_SOURCES = {"scanx", "scanx.trade", "yahoo finance"}
 def is_quote_page(item: NewsItem) -> bool:
     src = item.source.lower()
     return bool(_QUOTE_PAGE.search(item.headline)) or any(q == src or src.startswith(q) for q in _QUOTE_SOURCES)
+
+
+_TIP = re.compile(r"\btgt\b|\bsl\b|stop ?loss|target price|\bbuy .* futures\b|gap-?up|gap-?down", re.I)
+
+# Company names for common F&O symbols whose ticker isn't in their headlines.
+# GUESS: extend as needed; other symbols match on their first 5 letters.
+ALIASES = {
+    "INFY": ["infosys"], "SBIN": ["sbi", "state bank"], "TCS": ["tcs", "tata consultancy"],
+    "M&M": ["mahindra"], "LT": ["larsen", "l&t"], "ITC": ["itc"], "HUL": ["hindustan unilever"],
+    "HINDUNILVR": ["hindustan unilever", "hul"], "BAJFINANCE": ["bajaj finance"], "MARUTI": ["maruti"],
+    "BHARTIARTL": ["airtel", "bharti"], "KOTAKBANK": ["kotak"], "AXISBANK": ["axis bank"],
+    "ICICIBANK": ["icici bank"], "ADANIENT": ["adani enterprises"], "ADANIPOWER": ["adani power"],
+    "ADANIGREEN": ["adani green"], "ADANIPORTS": ["adani ports"], "TATASTEEL": ["tata steel"],
+    "TATAMOTORS": ["tata motors"], "SUNPHARMA": ["sun pharma"], "ASIANPAINT": ["asian paints"],
+    "POWERGRID": ["power grid"], "NTPC": ["ntpc"], "ONGC": ["ongc"], "WIPRO": ["wipro"],
+    "HCLTECH": ["hcl tech", "hcltech"], "TECHM": ["tech mahindra"], "ULTRACEMCO": ["ultratech"],
+}
+
+
+def is_relevant(item: NewsItem, symbol: str) -> bool:
+    """Headline is about this stock, and isn't a trading tip or a market-open note."""
+    text = item.headline.lower()
+    if _TIP.search(item.headline):
+        return False
+    names = ALIASES.get(symbol.upper())
+    if names:
+        return any(n in text for n in names)
+    key = re.sub(r"[^a-z]", "", symbol.lower())[:5]
+    return bool(key) and key in re.sub(r"[^a-z]", "", text)
 
 
 def parse_rss(xml_text: str) -> list[NewsItem]:

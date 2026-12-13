@@ -53,6 +53,22 @@ def _expiry_date(s: str):
     return None
 
 
+def _weekdays_held(entry_time: str, today=None) -> int:
+    """Weekdays from the entry date to today, both included (holidays not excluded)."""
+    from datetime import date, timedelta
+
+    try:
+        d = date.fromisoformat(entry_time[:10])
+    except ValueError:
+        return 0
+    today = today or datetime.now(timezone.utc).date()
+    n = 0
+    while d <= today:
+        n += d.weekday() < 5
+        d += timedelta(days=1)
+    return n
+
+
 def _direction(side: str) -> int:
     return 1 if side == "CALL" else -1  # a bought call is bullish, a bought put bearish
 
@@ -111,12 +127,14 @@ class PaperJournal:
     def __init__(
         self,
         path: str | Path,
-        take_profit_pct: float = 30.0,  # GUESS: on option premium
-        stop_loss_pct: float = 20.0,    # GUESS: on option premium
+        take_profit_pct: float = 60.0,  # on option premium; 60/40 + 3-day hold did best in backtests
+        stop_loss_pct: float = 40.0,
+        max_hold_days: int | None = 3,  # trading days, counting the entry day
         step: float = STEP,
         window: int = WINDOW,
     ):
         self.path = Path(path)
+        self.max_hold_days = max_hold_days
         self.take_profit_pct = take_profit_pct
         self.stop_loss_pct = stop_loss_pct
         self.step = step
@@ -180,6 +198,8 @@ class PaperJournal:
             elif d and ((pos.side == "CALL" and d.action is Action.BUY_PUT) or
                         (pos.side == "PUT" and d.action is Action.BUY_CALL)):
                 events.append(self._close(pos, price, now, f"agent flipped to {d.action.value}"))
+            elif self.max_hold_days and _weekdays_held(pos.entry_time, today) >= self.max_hold_days:
+                events.append(self._close(pos, price, now, f"time exit after {self.max_hold_days} days"))
             else:
                 events.append(f"MARK  {pos.contract} {pos.entry_price:g}->{price:g} ({move:+.1f}%)")
 

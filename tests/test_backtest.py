@@ -174,7 +174,7 @@ def test_settle_day_intraday_stop_gap_and_expiry(tmp_path):
     from stock_agents.sentiment.journal import PaperJournal
     from stock_agents.sentiment.models import Action, Decision
 
-    j = PaperJournal(tmp_path / "j.json")
+    j = PaperJournal(tmp_path / "j.json", 30, 20, None)
     dec = Decision("A", Action.BUY_CALL, 0.5, 1.0, [])
     for sym in ("A", "B", "C"):
         j.open_trade(Decision(sym, Action.BUY_CALL, 0.5, 1.0, []), 100, "29-Dec-2026", 10, 100, "2026-12-07T09:15")
@@ -210,7 +210,7 @@ def test_weights_recover_with_recent_window(tmp_path):
     from stock_agents.sentiment.journal import PaperJournal
     from stock_agents.sentiment.models import Action, Decision, SignalComponent
 
-    j = PaperJournal(tmp_path / "j.json")
+    j = PaperJournal(tmp_path / "j.json", 30, 20, None)
     comps = [SignalComponent("news", 0.9, 0.2, "x")]
 
     def trade(i, win):
@@ -241,7 +241,7 @@ def test_max_hold_days_time_exit(tmp_path):
     from stock_agents.sentiment.journal import PaperJournal
     from stock_agents.sentiment.models import Action, Decision
 
-    j = PaperJournal(tmp_path / "j.json")
+    j = PaperJournal(tmp_path / "j.json", 30, 20, None)
     j.open_trade(Decision("A", Action.BUY_CALL, 0.5, 1.0, []), 100, "29-Dec-2026", 10, 100, "2026-12-07T09:15")
     q = {("A", 100, "29-Dec-2026", "CALL"): (10, 11, 9, 10.5)}
     settle_day(j, q, {}, date(2026, 12, 8), "o", "c", {"A": 2}, max_hold_days=3)

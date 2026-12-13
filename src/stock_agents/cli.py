@@ -135,8 +135,9 @@ def main(argv: list[str] | None = None) -> int:
     dl.add_argument("--rank", nargs="+", choices=RANKINGS, default=list(DEFAULT_RANKINGS))
     dl.add_argument("--limit", type=int, help="Only the first N F&O symbols (quick test)")
     dl.add_argument("--journal-dir", default="journal", help="Where journal.json and JOURNAL.md live")
-    dl.add_argument("--take-profit", type=float, default=30.0, help="Close a paper option trade at this %% premium gain")
-    dl.add_argument("--stop-loss", type=float, default=20.0, help="Close a paper option trade at this %% premium loss")
+    dl.add_argument("--take-profit", type=float, default=60.0, help="Close a paper option trade at this %% premium gain")
+    dl.add_argument("--stop-loss", type=float, default=40.0, help="Close a paper option trade at this %% premium loss")
+    dl.add_argument("--max-hold-days", type=int, default=3, help="Close a paper trade after N trading days")
     add_source_args(dl)
     add_sentiment_args(dl)
 
@@ -150,10 +151,10 @@ def main(argv: list[str] | None = None) -> int:
     bt.add_argument("--rank", nargs="+", choices=RANKINGS, default=list(DEFAULT_RANKINGS))
     bt.add_argument("--journal-dir", default="journal_backtest", help="Backtest journal (wiped at start)")
     bt.add_argument("--cache-dir", default="snapshots/bhavcopy", help="Where downloaded bhavcopy files are kept")
-    bt.add_argument("--take-profit", type=float, default=30.0)
-    bt.add_argument("--stop-loss", type=float, default=20.0)
+    bt.add_argument("--take-profit", type=float, default=60.0)
+    bt.add_argument("--stop-loss", type=float, default=40.0)
     bt.add_argument("--min-days-to-expiry", type=int, default=7, help="Roll new trades to next month inside this")
-    bt.add_argument("--max-hold-days", type=int, help="Experiment: close at the close after N trading days")
+    bt.add_argument("--max-hold-days", type=int, default=3, help="Close at the close after N trading days (0 = off)")
     sig_names = ["opt_build_up", "oi_flow", "pcr", "trend", "iv_skew", "market"]
     bt.add_argument("--invert", nargs="+", default=[], choices=sig_names,
                     help="Experiment: read these signals the opposite way")
@@ -198,7 +199,7 @@ def main(argv: list[str] | None = None) -> int:
         from stock_agents.sentiment.stock_agent import DEFAULT_WEIGHTS
 
         jdir = Path(args.journal_dir)
-        journal = PaperJournal(jdir / "journal.json", args.take_profit, args.stop_loss)
+        journal = PaperJournal(jdir / "journal.json", args.take_profit, args.stop_loss, args.max_hold_days)
         symbols = source.fo_symbols()[: args.limit] if args.limit else None
         picker = get_agent("options-activity", top=args.top, rankings=tuple(args.rank), verbose=args.verbose)
         picks = picker.run(source, symbols)

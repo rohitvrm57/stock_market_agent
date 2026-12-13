@@ -13,10 +13,10 @@ DEFAULT_WEIGHTS: dict[str, float] = {
     "opt_build_up": 0.20,  # call/put buying vs writing (premium vs OI change)
     "oi_flow": 0.10,       # fresh put OI vs fresh call OI
     "pcr": 0.10,           # put-call ratio on OI
-    "trend": 0.20,         # the stock's own 5/20-day price trend
-    "iv_skew": 0.15,       # ATM put IV vs call IV
-    "news": 0.15,          # headline tone
-    "market": 0.10,        # NIFTY direction (damped when VIX is high)
+    "trend": 0.25,         # the stock's own 5/20-day price trend (best signal in backtests)
+    "iv_skew": 0.0,        # ATM put vs call IV: OFF, it was the worst signal in both backtest periods
+    "news": 0.20,          # headline tone
+    "market": 0.15,        # NIFTY direction (damped when VIX is high)
 }
 MAX_IV_RANK = 0.8  # GUESS: don't buy options when IV is in the top 20% of its 20-day range
 

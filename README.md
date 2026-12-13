@@ -56,10 +56,10 @@ It scores five inputs from -1 (bearish) to +1 (bullish) and takes a weighted ave
 | `opt_build_up` | 0.20 | fresh OI is mostly call buying (premium up) or put writing (premium down) | mostly call writing or put buying |
 | `oi_flow` | 0.10 | more fresh put OI than call OI | more fresh call OI |
 | `pcr` | 0.10 | put-call ratio (OI) above 1; damped above 1.8 as crowded | PCR below 1 |
-| `trend` | 0.20 | stock's 5-day average above its 20-day average, 20-day return up | the reverse |
-| `iv_skew` | 0.15 | ATM call IV above put IV (demand for upside) | put IV above call IV (paying up for protection) |
-| `news` | 0.15 | headline tone positive (keyword lexicon; quote/chart pages dropped) | headline tone negative |
-| `market` | 0.10 | NIFTY 50 up (fetched live); damped when India VIX > 20 | NIFTY down |
+| `trend` | 0.25 | stock's 5-day average above its 20-day average, 20-day return up | the reverse |
+| `iv_skew` | 0 (off) | ATM call IV above put IV | put IV above call IV. Off: worst signal in both backtest periods |
+| `news` | 0.20 | headline tone positive (keyword lexicon; quote pages, tips and headlines not about the stock dropped) | headline tone negative |
+| `market` | 0.15 | NIFTY 50 up (fetched live); damped when India VIX > 20 | NIFTY down |
 
 **IV filter:** no option is bought when the stock's ATM implied volatility is in
 the top 20% of its 20-day range (options expensive); the call becomes HOLD.
@@ -79,8 +79,9 @@ guesses, not backtested; the journal below adjusts the weights over time.
 2. Each agent decides BUY CALL / BUY PUT / HOLD using the **current** weights.
 3. Paper trades only: BUY CALL / BUY PUT buys one at-the-money option of the
    nearest expiry at its last premium. Later runs mark it to that contract's
-   premium. It closes at +30% premium (`--take-profit`), -20% (`--stop-loss`),
-   when the agent flips, or at expiry (intrinsic value). Targets are guesses.
+   premium. It closes at +60% premium (`--take-profit`), -40% (`--stop-loss`),
+   after 3 trading days (`--max-hold-days`), when the agent flips, or at expiry.
+   These were the best exits in the backtests (still no proven edge).
 4. **Swap-over:** the picks change as volume shifts. A stock that drops out keeps
    its open trade (its agent keeps running) until an exit, but takes no new
    entries. A stock that newly enters gets an agent. Weights are shared by all

@@ -116,7 +116,7 @@ def run_backtest(
     jdir = Path(journal_dir)
     jdir.mkdir(parents=True, exist_ok=True)
     (jdir / "journal.json").unlink(missing_ok=True)  # a backtest always starts from a clean slate
-    journal = PaperJournal(jdir / "journal.json", take_profit, stop_loss)
+    journal = PaperJournal(jdir / "journal.json", take_profit, stop_loss, max_hold_days=None)  # exits in settle_day
     log: list[str] = []
 
     # Warm-up: price/IV history from the sessions before the start (no trading).
@@ -196,6 +196,7 @@ def run_backtest(
         log[-1] += f"  picks: {', '.join(sorted(picked)) or 'none'}"
         for dec in team.decisions:
             top_reasons = "; ".join(c.reason for c in sorted(dec.components, key=lambda c: -abs(c.score * c.weight))[:2])
+            top_reasons += "".join(f"; {c.reason}" for c in dec.components if c.name == "iv_filter")
             log.append(f"  {dec.symbol:<12} {dec.action.value:<8} {dec.score:+.2f}  {top_reasons}")
         log += [f"  {e}" for e in events]
         log += review

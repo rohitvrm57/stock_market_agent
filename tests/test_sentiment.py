@@ -45,7 +45,7 @@ def test_option_build_up_quadrants():
 def test_all_bullish_inputs_buy_call():
     s = snap(call=leg(1000, 100, chg=1), put=leg(1600, 500, chg=-1))
     d = StockSentimentAgent("TEST").decide(s, [NewsItem("TEST shares rally on record profit")], MarketContext(0.8))
-    assert d.action is Action.BUY_CALL and d.coverage == 0.8  # no price history -> no trend
+    assert d.action is Action.BUY_CALL and d.coverage == 0.75  # no price history -> no trend
 
 
 def test_all_bearish_inputs_buy_put():
@@ -110,7 +110,7 @@ def chain(sym, spot, call_px, put_px, strikes=(90, 100, 110), expiry=EXP):
 
 
 def test_buy_call_opens_atm_and_win_steps_weight_up(tmp_path):
-    j = PaperJournal(tmp_path / "j.json")
+    j = PaperJournal(tmp_path / "j.json", 30, 20, None)
     j.update([decision("A", Action.BUY_CALL, news=0.8, opt_build_up=0.6, pcr=-0.5)], {"A": chain("A", 101, 10, 9)})
     pos = j.open["A"]
     assert (pos.side, pos.strike, pos.entry_price) == ("CALL", 100, 10)
@@ -122,7 +122,7 @@ def test_buy_call_opens_atm_and_win_steps_weight_up(tmp_path):
 
 
 def test_buy_put_loss_records_what_went_wrong(tmp_path):
-    j = PaperJournal(tmp_path / "j.json")
+    j = PaperJournal(tmp_path / "j.json", 30, 20, None)
     j.update([decision("B", Action.BUY_PUT, opt_build_up=-0.9, oi_flow=0.7)], {"B": chain("B", 100, 10, 10)})
     j.update([], {"B": chain("B", 104, 13, 7.5)})  # put premium -25% -> stop-loss 20%
     t = j.closed[0]
@@ -132,7 +132,7 @@ def test_buy_put_loss_records_what_went_wrong(tmp_path):
 
 
 def test_three_wins_three_steps_up_and_floor(tmp_path):
-    j = PaperJournal(tmp_path / "j.json")
+    j = PaperJournal(tmp_path / "j.json", 30, 20, None)
     for i in range(3):
         j.update([decision(f"S{i}", Action.BUY_CALL, news=0.9)], {f"S{i}": chain(f"S{i}", 100, 10, 10)})
         j.update([], {f"S{i}": chain(f"S{i}", 104, 14, 6)})
@@ -146,10 +146,10 @@ def test_three_wins_three_steps_up_and_floor(tmp_path):
 
 def test_flip_closes_persists_and_reopens_other_side(tmp_path):
     path = tmp_path / "j.json"
-    j = PaperJournal(path)
+    j = PaperJournal(path, 30, 20, None)
     j.update([decision("C", Action.BUY_CALL, news=0.9)], {"C": chain("C", 100, 10, 10)})
     j.save()
-    j2 = PaperJournal(path)
+    j2 = PaperJournal(path, 30, 20, None)
     events = j2.update([decision("C", Action.BUY_PUT, news=-0.9)], {"C": chain("C", 100.5, 11, 9.5)})
     assert "flipped to BUY PUT" in events[0] and j2.closed[0].outcome == "WIN"
     assert j2.open["C"].side == "PUT"
@@ -157,7 +157,7 @@ def test_flip_closes_persists_and_reopens_other_side(tmp_path):
 
 
 def test_expired_option_settles_at_intrinsic(tmp_path):
-    j = PaperJournal(tmp_path / "j.json")
+    j = PaperJournal(tmp_path / "j.json", 30, 20, None)
     j.update([decision("D", Action.BUY_CALL, news=0.9)], {"D": chain("D", 100, 4, 4)})
     later = chain("D", 103, 5, 5, expiry="26-Jan-2027")  # old expiry gone from the chain
     events = j.update([], {"D": later}, today=date(2026, 12, 30))
@@ -167,7 +167,7 @@ def test_expired_option_settles_at_intrinsic(tmp_path):
 
 
 def test_dropped_stock_manages_exit_but_takes_no_new_entry(tmp_path):
-    j = PaperJournal(tmp_path / "j.json")
+    j = PaperJournal(tmp_path / "j.json", 30, 20, None)
     j.update([decision("E", Action.BUY_CALL, news=0.9)], {"E": chain("E", 100, 10, 10)}, entry_symbols={"E"})
     # E dropped out of the picks; F is not picked either. E's open trade still exits on target.
     events = j.update([decision("E", Action.BUY_CALL, news=0.9), decision("F", Action.BUY_CALL, news=0.9)],
@@ -200,7 +200,7 @@ def test_cli_daily_writes_journal(tmp_path, capsys):
 
 
 def test_open_trade_is_marked_with_pnl(tmp_path):
-    j = PaperJournal(tmp_path / "j.json")
+    j = PaperJournal(tmp_path / "j.json", 30, 20, None)
     j.update([decision("M", Action.BUY_CALL, news=0.9)], {"M": chain("M", 100, 10, 10)})
     events = j.update([], {"M": chain("M", 101, 11, 9)})
     assert events == ["MARK  M 100 CE 29-Dec-2026 10->11 (+10.0%)"]
@@ -211,3 +211,23 @@ def test_market_reason_shows_vix():
     from stock_agents.sentiment.signals import market_trend
 
     assert "VIX 14.85" in market_trend(MarketContext(0.79, 14.85), 1).reason
+
+
+def test_news_relevance_filter():
+    from stock_agents.sentiment.news import is_relevant
+
+    assert is_relevant(NewsItem("Infosys wins $1bn deal"), "INFY")
+    assert is_relevant(NewsItem("Adani Green commissions 1 GW solar plant"), "ADANIGREEN")
+    assert is_relevant(NewsItem("Dixon Technologies shares surge"), "DIXON")
+    assert not is_relevant(NewsItem("Gift Nifty signals gap-up opening for Indian market"), "ADANIENT")
+    assert not is_relevant(NewsItem("Buy Adani Power Futures: SL 183 Tgt 195"), "ADANIGREEN")
+    assert not is_relevant(NewsItem("Sensex ends higher on bank rally"), "SWIGGY")
+
+
+def test_live_journal_time_exit_after_three_days(tmp_path):
+    j = PaperJournal(tmp_path / "j.json")  # live defaults: 60/40 exits, 3-day hold
+    j.update([decision("T", Action.BUY_CALL, news=0.9)], {"T": chain("T", 100, 10, 10)},
+             now="2026-12-07T15:30", today=date(2026, 12, 7))
+    assert j.update([], {"T": chain("T", 100, 11, 9)}, today=date(2026, 12, 8))[0].startswith("MARK")
+    ev = j.update([], {"T": chain("T", 100, 11, 9)}, today=date(2026, 12, 9))
+    assert "time exit after 3 days" in ev[0] and j.closed[0].pnl_pct == 10.0

@@ -8,9 +8,15 @@ from typing import Any
 
 
 class Action(str, Enum):
-    BUY = "BUY"
-    SELL = "SELL"
+    """Options-only calls (paper): buy a call when bullish, buy a put when bearish."""
+
+    BUY_CALL = "BUY CALL"
+    BUY_PUT = "BUY PUT"
     HOLD = "HOLD"
+
+    @property
+    def key(self) -> str:
+        return self.name.lower()
 
 
 @dataclass

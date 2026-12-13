@@ -16,8 +16,8 @@ TITLES = {
     "being_sold": "Top being sold (call writing dominates, by call volume)",
     "put_writing": "Top by put writing (fresh put OI added)",
     "all_writing": "Top by option writing (fresh put + call OI added)",
-    "buy": "BUY",
-    "sell": "SELL",
+    "buy_call": "BUY CALL",
+    "buy_put": "BUY PUT",
     "hold": "HOLD",
 }
 
@@ -29,21 +29,13 @@ def make_source(args):
         return FixtureSource(args.from_dir)
     from stock_agents.data.nse import NSEClient
 
-    source = NSEClient(delay=args.delay, save_dir=args.save_raw)
-    if args.futures == "bhavcopy":
-        # NSE's live futures quote endpoint is gone; use the end-of-day F&O bhavcopy.
-        from stock_agents.data.bhavcopy import BhavcopyFutures, WithBhavcopyFutures
-
-        return WithBhavcopyFutures(source, BhavcopyFutures(cache_dir=args.save_raw))
-    return source
+    return NSEClient(delay=args.delay, save_dir=args.save_raw)
 
 
 def add_source_args(sp) -> None:
     sp.add_argument("--from-dir", help="Replay saved raw NSE JSON instead of calling NSE")
     sp.add_argument("--save-raw", help="Save raw NSE JSON per symbol to this directory")
     sp.add_argument("--delay", type=float, default=0.4, help="Seconds between NSE calls")
-    sp.add_argument("--futures", choices=("bhavcopy", "nse"), default="bhavcopy",
-                    help="Futures data: end-of-day F&O bhavcopy (default) or NSE live quote (endpoint removed)")
     sp.add_argument("--json", action="store_true", help="Print JSON instead of a table")
     sp.add_argument("-v", "--verbose", action="store_true")
 
@@ -52,11 +44,13 @@ def add_sentiment_args(sp) -> None:
     g = sp.add_mutually_exclusive_group()
     g.add_argument("--news-file", help='Headlines from a JSON file {"SYMBOL": ["headline", ...]}')
     g.add_argument("--no-news", action="store_true", help="Decide without news headlines")
-    sp.add_argument("--nifty-change", type=float, help="NIFTY 50 %% change today, for the market signal")
-    sp.add_argument("--vix", type=float, help="India VIX level (damps the market signal when > 20)")
+    sp.add_argument("--nifty-change", type=float,
+                    help="NIFTY 50 %% change today (default: fetched live from NSE)")
+    sp.add_argument("--vix", type=float, help="India VIX level (default: fetched live with NIFTY)")
+    sp.add_argument("--no-market", action="store_true", help="Skip the NIFTY/VIX market signal")
 
 
-def make_sentiment_team(args, journal=None):
+def make_sentiment_team(args, journal=None, source=None):
     from stock_agents.sentiment.models import MarketContext
     from stock_agents.sentiment.news import FixtureNews, GoogleNewsRSS, NoNews
 
@@ -66,12 +60,23 @@ def make_sentiment_team(args, journal=None):
         news = FixtureNews(args.news_file)
     else:
         news = GoogleNewsRSS()
-    market = MarketContext(args.nifty_change, args.vix) if args.nifty_change is not None else None
+    market = None
+    if args.no_market:
+        pass
+    elif args.nifty_change is not None:
+        market = MarketContext(args.nifty_change, args.vix)
+    elif source is not None:
+        from stock_agents.sentiment.market import fetch_market_context
+
+        try:
+            market = fetch_market_context(source)
+        except Exception as e:  # the market signal is optional
+            print(f"NIFTY/VIX unavailable: {e}", file=sys.stderr)
     return get_agent("sentiment", news=news, market=market, journal=journal, verbose=args.verbose)
 
 
 def print_decisions(team) -> None:
-    print("\nPer-stock sentiment agents (signals only, no orders placed)")
+    print("\nPer-stock options sentiment agents (paper signals, no orders placed)")
     for d in team.decisions:
         print(d.explain())
 
@@ -99,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
     oa.add_argument("--limit", type=int, help="Only the first N F&O symbols (quick test)")
     add_source_args(oa)
 
-    se = sub.add_parser("sentiment", help="One agent per stock decides BUY / SELL / HOLD")
+    se = sub.add_parser("sentiment", help="One agent per stock decides BUY CALL / BUY PUT / HOLD")
     se.add_argument("--symbols", nargs="+", required=True, help="Stocks to run an agent for")
     add_source_args(se)
     add_sentiment_args(se)
@@ -116,8 +121,8 @@ def main(argv: list[str] | None = None) -> int:
     dl.add_argument("--rank", nargs="+", choices=RANKINGS, default=list(DEFAULT_RANKINGS))
     dl.add_argument("--limit", type=int, help="Only the first N F&O symbols (quick test)")
     dl.add_argument("--journal-dir", default="journal", help="Where journal.json and JOURNAL.md live")
-    dl.add_argument("--take-profit", type=float, default=3.0, help="Close a paper trade at this %% gain")
-    dl.add_argument("--stop-loss", type=float, default=2.0, help="Close a paper trade at this %% loss")
+    dl.add_argument("--take-profit", type=float, default=30.0, help="Close a paper option trade at this %% premium gain")
+    dl.add_argument("--stop-loss", type=float, default=20.0, help="Close a paper option trade at this %% premium loss")
     add_source_args(dl)
     add_sentiment_args(dl)
 
@@ -146,11 +151,13 @@ def main(argv: list[str] | None = None) -> int:
         picker = get_agent("options-activity", top=args.top, rankings=tuple(args.rank), verbose=args.verbose)
         picks = picker.run(source, symbols)
         chosen = list(dict.fromkeys(r.symbol for rows in picks.rankings.values() for r in rows))
-        # Keep watching stocks we hold a paper position in, so they can be closed.
-        chosen += [s for s in journal.open if s not in chosen]
-        team = make_sentiment_team(args, journal)
+        # Stocks that dropped out of the picks but hold an open paper trade keep an
+        # agent, so the trade can be managed to an exit; they take no new entries.
+        picked = set(chosen)
+        chosen += [s for s in journal.open if s not in picked]
+        team = make_sentiment_team(args, journal, source)
         result = team.run(source, chosen)
-        events = journal.update(team.decisions, team.prices)
+        events = journal.update(team.decisions, team.chains, entry_symbols=picked)
         journal.save()
         (jdir / "JOURNAL.md").write_text(journal.to_markdown(dict(DEFAULT_WEIGHTS), events))
         print_result(picks)
@@ -177,7 +184,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.agent == "sentiment":
-        team = make_sentiment_team(args)
+        team = make_sentiment_team(args, source=source)
         result = team.run(source, [s.upper() for s in args.symbols])
         if args.json:
             json.dump({**result.to_dict(), "decisions": [d.to_dict() for d in team.decisions]}, sys.stdout, indent=2)
@@ -193,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
     picker = get_agent("options-activity", top=args.top, rankings=tuple(args.rank), verbose=args.verbose)
     picks = picker.run(source, symbols)
     chosen = list(dict.fromkeys(r.symbol for rows in picks.rankings.values() for r in rows))
-    team = make_sentiment_team(args)
+    team = make_sentiment_team(args, source=source)
     result = team.run(source, chosen)
     if args.json:
         json.dump({"picks": picks.to_dict(), "sentiment": result.to_dict(),

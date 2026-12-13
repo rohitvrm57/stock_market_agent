@@ -1,8 +1,10 @@
 """Paper-trade journal: learns which sentiment inputs actually work.
 
-Each agent's BUY/SELL call opens a *paper* position (no real orders). The
-position closes on the take-profit or stop-loss level, or when the agent flips
-to the opposite call. On close the journal writes down:
+Options only. A BUY CALL or BUY PUT call opens a *paper* trade (no real orders):
+buy one at-the-money option of the nearest expiry at its last traded premium.
+The trade is marked to the same contract's premium on later runs, and closes
+on the take-profit or stop-loss level (on premium), when the agent flips to
+the opposite call, or at expiry (intrinsic value). On close the journal writes down:
 
 * for a WIN: which inputs pointed the right way ("what worked"),
 * for a LOSS: which inputs misled the agent ("what went wrong") and which
@@ -25,6 +27,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from stock_agents.data.models import OptionChain
 from stock_agents.sentiment.models import Action, Decision
 
 MIN_SIGNAL = 0.1  # component scores closer to 0 than this count as "no opinion"
@@ -36,24 +39,46 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _expiry_date(s: str):
+    for fmt in ("%d-%b-%Y", "%Y-%m-%d", "%d-%m-%Y"):
+        try:
+            return datetime.strptime(s, fmt).date()
+        except ValueError:
+            pass
+    return None
+
+
+def _direction(side: str) -> int:
+    return 1 if side == "CALL" else -1  # a bought call is bullish, a bought put bearish
+
+
 @dataclass
 class Position:
     symbol: str
-    side: str  # "LONG" (after BUY) or "SHORT" (after SELL)
-    entry_price: float
+    side: str  # "CALL" (after BUY CALL) or "PUT" (after BUY PUT)
+    strike: float
+    expiry: str
+    entry_price: float  # option premium paid
+    underlying_at_entry: float
     entry_time: str
     entry_score: float
     entry_components: list[dict]
 
     @property
     def direction(self) -> int:
-        return 1 if self.side == "LONG" else -1
+        return _direction(self.side)
+
+    @property
+    def contract(self) -> str:
+        return f"{self.symbol} {self.strike:g} {self.side[0]}E {self.expiry}"
 
 
 @dataclass
 class ClosedTrade:
     symbol: str
     side: str
+    strike: float
+    expiry: str
     entry_price: float
     exit_price: float
     entry_time: str
@@ -73,8 +98,8 @@ class PaperJournal:
     def __init__(
         self,
         path: str | Path,
-        take_profit_pct: float = 3.0,
-        stop_loss_pct: float = 2.0,
+        take_profit_pct: float = 30.0,  # GUESS: on option premium
+        stop_loss_pct: float = 20.0,    # GUESS: on option premium
         step: float = STEP,
     ):
         self.path = Path(path)
@@ -95,51 +120,87 @@ class PaperJournal:
         self.path.write_text(json.dumps(data, indent=2) + "\n")
 
     # ---- trading -----------------------------------------------------
-    def update(self, decisions: list[Decision], prices: dict[str, float], now: str | None = None) -> list[str]:
-        """Check exits for open positions, then act on today's calls. Returns event lines."""
+    @staticmethod
+    def mark(pos: Position, chain: OptionChain | None, today=None) -> tuple[float | None, str]:
+        """Current premium of the position's contract, or its intrinsic value once expired."""
+        if chain:
+            for st in chain.strikes:
+                if st.strike == pos.strike and st.expiry == pos.expiry:
+                    leg = st.call if pos.side == "CALL" else st.put
+                    if leg.last_price > 0:
+                        return leg.last_price, ""
+            exp = _expiry_date(pos.expiry)
+            today = today or datetime.now(timezone.utc).date()
+            if exp and today > exp:
+                s = chain.underlying_price
+                intrinsic = max(0.0, s - pos.strike) if pos.side == "CALL" else max(0.0, pos.strike - s)
+                return intrinsic, f"expired (spot {s:g})"
+        return None, ""
+
+    def update(self, decisions: list[Decision], chains: dict[str, OptionChain], now: str | None = None,
+               today=None, entry_symbols: set[str] | None = None) -> list[str]:
+        """Mark open trades, close what hit an exit, then open trades for today's calls.
+
+        ``entry_symbols``: stocks allowed to open new trades (the scanner's current picks).
+        A stock that dropped out of the picks keeps its open trade until an exit
+        (target, stop, flip or expiry) but takes no new entries. None allows all.
+        """
         now = now or _now()
         events: list[str] = []
         by_symbol = {d.symbol: d for d in decisions}
 
         for sym, pos in list(self.open.items()):
-            price = prices.get(sym)
+            price, expired = self.mark(pos, chains.get(sym), today)
             if price is None:
                 continue
-            move = (price - pos.entry_price) / pos.entry_price * 100 * pos.direction
+            move = (price - pos.entry_price) / pos.entry_price * 100
             d = by_symbol.get(sym)
-            if move >= self.take_profit_pct:
+            if expired:
+                events.append(self._close(pos, price, now, expired))
+            elif move >= self.take_profit_pct:
                 events.append(self._close(pos, price, now, f"take-profit {self.take_profit_pct:g}% hit"))
             elif move <= -self.stop_loss_pct:
                 events.append(self._close(pos, price, now, f"stop-loss {self.stop_loss_pct:g}% hit"))
-            elif d and ((pos.side == "LONG" and d.action is Action.SELL) or
-                        (pos.side == "SHORT" and d.action is Action.BUY)):
+            elif d and ((pos.side == "CALL" and d.action is Action.BUY_PUT) or
+                        (pos.side == "PUT" and d.action is Action.BUY_CALL)):
                 events.append(self._close(pos, price, now, f"agent flipped to {d.action.value}"))
 
         for d in decisions:
-            price = prices.get(d.symbol)
-            if price is None or d.symbol in self.open or d.action is Action.HOLD:
+            chain = chains.get(d.symbol)
+            if d.action is Action.HOLD or d.symbol in self.open or not chain or not chain.strikes:
                 continue
-            side = "LONG" if d.action is Action.BUY else "SHORT"
-            self.open[d.symbol] = Position(
-                d.symbol, side, price, now, round(d.score, 4),
+            if entry_symbols is not None and d.symbol not in entry_symbols:
+                continue  # dropped out of the scanner's picks: manage exits only
+            side = "CALL" if d.action is Action.BUY_CALL else "PUT"
+            # At-the-money strike of the nearest expiry, with a traded premium.
+            expiry = min({st.expiry for st in chain.strikes}, key=lambda e: _expiry_date(e) or datetime.max.date())
+            cands = [st for st in chain.strikes if st.expiry == expiry
+                     and (st.call if side == "CALL" else st.put).last_price > 0]
+            if not cands:
+                events.append(f"SKIP  {d.symbol} {d.action.value}: no traded premium")
+                continue
+            st = min(cands, key=lambda x: abs(x.strike - chain.underlying_price))
+            premium = (st.call if side == "CALL" else st.put).last_price
+            pos = Position(
+                d.symbol, side, st.strike, st.expiry, premium, chain.underlying_price, now, round(d.score, 4),
                 [{"name": c.name, "score": round(c.score, 4), "reason": c.reason} for c in d.components],
             )
-            events.append(f"OPEN  {d.symbol} {side} @ {price:g} (paper) on score {d.score:+.2f}")
+            self.open[d.symbol] = pos
+            events.append(f"OPEN  {d.action.value} {pos.contract} @ {premium:g} (paper) on score {d.score:+.2f}")
         return events
 
     def _close(self, pos: Position, price: float, now: str, reason: str) -> str:
-        pnl = (price - pos.entry_price) / pos.entry_price * 100 * pos.direction
+        pnl = (price - pos.entry_price) / pos.entry_price * 100  # bought option: P&L on premium
         win = pnl > 0
         comps = [c for c in pos.entry_components if abs(c["score"]) >= MIN_SIGNAL]
-        # Strongest first
-        comps.sort(key=lambda c: -abs(c["score"]))
+        comps.sort(key=lambda c: -abs(c["score"]))  # strongest first
         agreed = [c["name"] for c in comps if c["score"] * pos.direction > 0]
         opposed = [c["name"] for c in comps if c["score"] * pos.direction < 0]
         trade = ClosedTrade(
-            pos.symbol, pos.side, pos.entry_price, price, pos.entry_time, now, reason,
+            pos.symbol, pos.side, pos.strike, pos.expiry, pos.entry_price, price, pos.entry_time, now, reason,
             round(pnl, 3), "WIN" if win else "LOSS", pos.entry_score, pos.entry_components,
         )
-        what = f"{pos.symbol} {pos.side} {pnl:+.2f}% ({reason})"
+        what = f"{pos.contract} {pos.entry_price:g}->{price:g} {pnl:+.1f}% ({reason})"
         if win:
             trade.worked = agreed
             trade.lesson = f"WIN {what}: worked: {', '.join(agreed) or 'nothing clear'}."
@@ -160,7 +221,7 @@ class PaperJournal:
         """Per input: wins and losses of the trades it was part of, and its net steps."""
         stats: dict[str, dict[str, float]] = {}
         for t in self.closed:
-            direction = 1 if t.side == "LONG" else -1
+            direction = _direction(t.side)
             for c in t.entry_components:
                 if abs(c["score"]) < MIN_SIGNAL or c["score"] * direction <= 0:
                     continue  # only inputs that were part of the call
@@ -211,7 +272,7 @@ class PaperJournal:
             lines += [f"  {t.exit_time[:10]} {t.lesson}" for t in self.closed[-10:]]
         if self.open:
             lines.append("\nOpen paper positions:")
-            lines += [f"  {p.symbol} {p.side} @ {p.entry_price:g} since {p.entry_time[:10]}" for p in self.open.values()]
+            lines += [f"  {p.contract} bought @ {p.entry_price:g} since {p.entry_time[:10]}" for p in self.open.values()]
         return "\n".join(lines)
 
     def to_markdown(self, base: dict[str, float], run_events: list[str] | None = None) -> str:
@@ -219,9 +280,9 @@ class PaperJournal:
         stats = self.input_stats()
         weights = self.learned_weights(base)
         lines = [
-            "# Sentiment agents: paper-trade journal",
+            "# Sentiment agents: paper options journal",
             "",
-            f"Updated {_now()} UTC. Paper trades only; no real orders are placed.",
+            f"Updated {_now()} UTC. Paper option buys only (ATM, nearest expiry); no real orders are placed.",
             f"Rule: +1 step per winning trade a signal was part of, -1 per losing one. "
             f"1 step = {self.step:.0%} of the starting weight, kept within {FLOOR:g}x..{CEILING:g}x.",
             "",
@@ -249,9 +310,10 @@ class PaperJournal:
             lines += [f"- {t.exit_time[:10]}: {t.lesson}" for t in reversed(self.closed[-30:])]
         lines += ["", "## Open paper positions", ""]
         if self.open:
-            lines += ["| Stock | Side | Entry | Since | Entry score |", "|---|---|---:|---|---:|"]
-            lines += [f"| {p.symbol} | {p.side} | {p.entry_price:g} | {p.entry_time[:10]} | {p.entry_score:+.2f} |"
-                      for p in self.open.values()]
+            lines += ["| Stock | Option | Strike | Expiry | Premium paid | Since | Entry score |",
+                      "|---|---|---:|---|---:|---|---:|"]
+            lines += [f"| {p.symbol} | {p.side} | {p.strike:g} | {p.expiry} | {p.entry_price:g} | "
+                      f"{p.entry_time[:10]} | {p.entry_score:+.2f} |" for p in self.open.values()]
         else:
             lines.append("None.")
         return "\n".join(lines) + "\n"

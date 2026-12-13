@@ -1,6 +1,7 @@
-"""Sentiment signals. Each returns a SignalComponent with a score in [-1, 1], or
-None when its input data is missing.
+"""Options-only sentiment signals. Each returns a SignalComponent with a score
+in [-1, 1] (+1 fully bullish), or None when its input data is missing.
 
+Everything here reads the stock's option chain (nearest expiry); no futures data.
 The thresholds are common F&O rules of thumb, not tuned or backtested.
 """
 
@@ -17,9 +18,7 @@ def _clamp(x: float) -> float:
     return max(-1.0, min(1.0, x))
 
 
-# Kept here rather than imported from agents.options_activity, which would make
-# stock_agents.agents and stock_agents.sentiment import each other.
-def option_metrics(snap: StockSnapshot) -> dict[str, float] | None:
+def option_totals(snap: StockSnapshot) -> dict[str, float] | None:
     if not snap.chain or not snap.chain.strikes:
         return None
     s = snap.chain.strikes
@@ -31,39 +30,35 @@ def option_metrics(snap: StockSnapshot) -> dict[str, float] | None:
     }
 
 
-def futures_metrics(snap: StockSnapshot) -> dict[str, float] | None:
-    f = snap.future
-    if not f:
-        return None
-    prev_oi = f.open_interest - f.change_in_oi
-    return {
-        "fut_pct_change": f.pct_change,
-        "fut_oi_pct_change": 100 * f.change_in_oi / prev_oi if prev_oi > 0 else 0.0,
-    }
+def option_build_up(snap: StockSnapshot, weight: float) -> SignalComponent | None:
+    """Who added fresh OI today, read from premium change vs OI change per leg.
 
-
-def futures_build_up(snap: StockSnapshot, weight: float) -> SignalComponent | None:
-    """Price change vs open interest change in the near-month future.
-
-    price up + OI up   = long build-up    (bullish)
-    price down + OI up = short build-up   (bearish)
-    price up + OI down = short covering   (mildly bullish, shorts exiting)
-    price down + OI down = long unwinding (mildly bearish, longs exiting)
+    call premium up   + OI up = call buying  (bullish)
+    call premium down + OI up = call writing (bearish)
+    put premium up    + OI up = put buying   (bearish)
+    put premium down  + OI up = put writing  (bullish)
+    Each leg counts in proportion to the fresh OI it added.
     """
-    fm = futures_metrics(snap)
-    if not fm:
+    if not snap.chain or not snap.chain.strikes:
         return None
-    pct, oi_pct = fm["fut_pct_change"], fm["fut_oi_pct_change"]
-    strength = math.tanh(abs(pct) / 2.0)  # a 2% move is ~0.76 of full strength
-    if pct == 0:
-        return SignalComponent("build_up", 0.0, weight, "futures flat on the day")
-    if oi_pct > 0:
-        label = "long build-up" if pct > 0 else "short build-up"
-        score = strength * (1.0 if pct > 0 else -1.0)
-    else:
-        label = "short covering" if pct > 0 else "long unwinding"
-        score = 0.5 * strength * (1.0 if pct > 0 else -1.0)
-    return SignalComponent("build_up", score, weight, f"{label}: fut {pct:+.2f}%, OI {oi_pct:+.1f}%")
+    flows = {"call buying": 0.0, "call writing": 0.0, "put buying": 0.0, "put writing": 0.0}
+    for st in snap.chain.strikes:
+        for kind, leg in (("call", st.call), ("put", st.put)):
+            chg = getattr(leg, "change", 0.0) or 0.0
+            if leg.change_in_oi <= 0 or chg == 0:
+                continue
+            flows[f"{kind} {'buying' if chg > 0 else 'writing'}"] += leg.change_in_oi
+    total = sum(flows.values())
+    if total == 0:
+        return None
+    bull = flows["call buying"] + flows["put writing"]
+    bear = flows["call writing"] + flows["put buying"]
+    score = _clamp((bull - bear) / total)
+    top = max(flows, key=flows.get)
+    return SignalComponent(
+        "opt_build_up", score, weight,
+        f"mostly {top} ({flows[top] / total:.0%} of fresh OI); bullish {bull:,.0f} vs bearish {bear:,.0f}",
+    )
 
 
 def put_call_ratio(snap: StockSnapshot, weight: float) -> SignalComponent | None:
@@ -72,10 +67,10 @@ def put_call_ratio(snap: StockSnapshot, weight: float) -> SignalComponent | None
     PCR 1.0 is neutral; each 0.5 away from 1 is a full-strength read.
     Above 1.8 is treated as crowded (overbought), so the bullish read is cut in half.
     """
-    om = option_metrics(snap)
-    if not om or not om["call_oi"]:
+    t = option_totals(snap)
+    if not t or not t["call_oi"]:
         return None
-    pcr = om["put_oi"] / om["call_oi"]
+    pcr = t["put_oi"] / t["call_oi"]
     score = _clamp((pcr - 1.0) / 0.5)
     note = ""
     if pcr > 1.8:
@@ -87,20 +82,18 @@ def put_call_ratio(snap: StockSnapshot, weight: float) -> SignalComponent | None
 def option_writing_flow(snap: StockSnapshot, weight: float) -> SignalComponent | None:
     """Fresh put OI vs fresh call OI today.
 
-    More put writing than call writing means sellers expect support below (bullish);
-    more call writing means they expect resistance above (bearish).
+    More put OI added than call OI means sellers expect support below (bullish);
+    more call OI added means they expect resistance above (bearish).
     """
-    om = option_metrics(snap)
-    if not om:
+    t = option_totals(snap)
+    if not t:
         return None
-    put_chg, call_chg = om["put_oi_change"], om["call_oi_change"]
+    put_chg, call_chg = t["put_oi_change"], t["call_oi_change"]
     total = abs(put_chg) + abs(call_chg)
     if total == 0:
         return None
     score = _clamp((put_chg - call_chg) / total)
-    return SignalComponent(
-        "oi_flow", score, weight, f"put OI {put_chg:+,.0f} vs call OI {call_chg:+,.0f}"
-    )
+    return SignalComponent("oi_flow", score, weight, f"put OI {put_chg:+,.0f} vs call OI {call_chg:+,.0f}")
 
 
 def news_sentiment(news: list[NewsItem], weight: float) -> SignalComponent | None:
@@ -124,36 +117,3 @@ def market_trend(ctx: MarketContext | None, weight: float) -> SignalComponent | 
         score *= 0.5
         reason += f", VIX {ctx.india_vix:.1f} (high, read damped)"
     return SignalComponent("market", score, weight, reason)
-
-
-def candle_pattern(snap: StockSnapshot, weight: float) -> SignalComponent | None:
-    """Reads today's single candle on the near-month future (open, high, low, last).
-
-    Patterns: marubozu (strong body), hammer (long lower wick, buyers stepped in),
-    shooting star (long upper wick, sellers stepped in), doji (indecision).
-    Otherwise a blend of body direction and where the close sits in the day's range.
-    GUESS: one daily candle only; multi-candle patterns (engulfing, etc.) need history.
-    """
-    f = snap.future
-    if not f or f.open is None or f.high is None or f.low is None:
-        return None
-    o, h, l, c = f.open, f.high, f.low, f.last_price
-    rng = h - l
-    if rng <= 0:
-        return None
-    body = (c - o) / rng
-    upper = (h - max(o, c)) / rng
-    lower = (min(o, c) - l) / rng
-    close_loc = ((c - l) - (h - c)) / rng
-    if abs(body) >= 0.8:
-        label, score = ("bullish marubozu", 1.0) if body > 0 else ("bearish marubozu", -1.0)
-    elif lower >= 0.6 and abs(body) <= 0.3:
-        label, score = "hammer", 0.6
-    elif upper >= 0.6 and abs(body) <= 0.3:
-        label, score = "shooting star", -0.6
-    elif abs(body) < 0.1:
-        label, score = "doji", 0.0
-    else:
-        score = _clamp(0.6 * body + 0.4 * close_loc)
-        label = "bullish candle" if score > 0 else "bearish candle"
-    return SignalComponent("candle", score, weight, f"{label}: O {o:g} H {h:g} L {l:g} C {c:g}")

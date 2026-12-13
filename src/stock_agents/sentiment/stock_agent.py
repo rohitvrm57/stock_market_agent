@@ -1,4 +1,4 @@
-"""One agent per stock: combines sentiment signals into BUY, SELL or HOLD."""
+"""One agent per stock: combines options sentiment into BUY CALL, BUY PUT or HOLD."""
 
 from __future__ import annotations
 
@@ -10,26 +10,25 @@ from stock_agents.sentiment.models import Action, Decision, MarketContext, NewsI
 
 # GUESS: starting weights, to be tuned once there is history to backtest against.
 DEFAULT_WEIGHTS: dict[str, float] = {
-    "build_up": 0.25,  # futures price vs OI
-    "candle": 0.20,    # today's candle pattern
-    "oi_flow": 0.15,   # fresh put writing vs call writing
-    "pcr": 0.10,       # put-call ratio on OI
-    "news": 0.20,      # headline tone
-    "market": 0.10,    # NIFTY direction
+    "opt_build_up": 0.30,  # call/put buying vs writing (premium vs OI change)
+    "oi_flow": 0.20,       # fresh put OI vs fresh call OI
+    "pcr": 0.15,           # put-call ratio on OI
+    "news": 0.20,          # headline tone
+    "market": 0.15,        # NIFTY direction (damped when VIX is high)
 }
 
 
 @dataclass
 class StockSentimentAgent:
-    """Decides BUY / SELL / HOLD for a single stock from market sentiment.
+    """Decides BUY CALL / BUY PUT / HOLD for a single stock from options sentiment.
 
     It only produces a signal with reasons; it does not place orders.
     """
 
     symbol: str
     weights: dict[str, float] = field(default_factory=lambda: dict(DEFAULT_WEIGHTS))
-    buy_threshold: float = 0.25
-    sell_threshold: float = -0.25
+    call_threshold: float = 0.25
+    put_threshold: float = -0.25
     min_coverage: float = 0.4  # HOLD when less than this share of the weight had data
 
     def decide(
@@ -40,8 +39,7 @@ class StockSentimentAgent:
     ) -> Decision:
         w = self.weights
         candidates = [
-            signals.futures_build_up(snap, w.get("build_up", 0)),
-            signals.candle_pattern(snap, w.get("candle", 0)),
+            signals.option_build_up(snap, w.get("opt_build_up", 0)),
             signals.option_writing_flow(snap, w.get("oi_flow", 0)),
             signals.put_call_ratio(snap, w.get("pcr", 0)),
             signals.news_sentiment(news or [], w.get("news", 0)),
@@ -55,10 +53,10 @@ class StockSentimentAgent:
 
         if coverage < self.min_coverage:
             action = Action.HOLD
-        elif score >= self.buy_threshold:
-            action = Action.BUY
-        elif score <= self.sell_threshold:
-            action = Action.SELL
+        elif score >= self.call_threshold:
+            action = Action.BUY_CALL
+        elif score <= self.put_threshold:
+            action = Action.BUY_PUT
         else:
             action = Action.HOLD
         return Decision(self.symbol, action, score, coverage, comps)

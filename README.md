@@ -33,7 +33,7 @@ stock-agents options-activity --limit 10 -v
 stock-agents options-activity -v --save-raw snapshots/$(date +%F-%H%M)
 
 # Per-stock sentiment agents on the picked stocks (news from Google News RSS)
-stock-agents pipeline --limit 10 --nifty-change -0.4
+stock-agents pipeline --limit 10
 
 # Offline pipeline with sample headlines
 stock-agents pipeline --from-dir tests/fixtures/sample \
@@ -45,51 +45,54 @@ stock-agents sentiment --symbols RELIANCE INFY --no-news
 pytest
 ```
 
-## How a sentiment agent decides
+## How a sentiment agent decides (options only)
 
 Each stock gets its own `StockSentimentAgent` (`src/stock_agents/sentiment/`).
+It reads only the stock's option chain (nearest expiry), plus news and NIFTY/VIX.
 It scores five inputs from -1 (bearish) to +1 (bullish) and takes a weighted average:
 
 | Input | Weight | Bullish when | Bearish when |
 |---|---|---|---|
-| `build_up` | 0.25 | futures price up + OI up (long build-up); short covering counts half | price down + OI up (short build-up); long unwinding counts half |
-| `candle` | 0.20 | bullish marubozu, hammer, close near the day's high | bearish marubozu, shooting star, close near the low |
-| `oi_flow` | 0.15 | more fresh put OI written than call OI | more fresh call OI written |
-| `pcr` | 0.10 | put-call ratio (OI) above 1; damped above 1.8 as crowded | PCR below 1 |
-| `news` | 0.20 | headline tone positive (keyword lexicon) | headline tone negative |
-| `market` | 0.10 | NIFTY up (`--nifty-change`); damped when VIX > 20 | NIFTY down |
+| `opt_build_up` | 0.30 | fresh OI is mostly call buying (premium up) or put writing (premium down) | mostly call writing (premium down) or put buying (premium up) |
+| `oi_flow` | 0.20 | more fresh put OI than call OI | more fresh call OI |
+| `pcr` | 0.15 | put-call ratio (OI) above 1; damped above 1.8 as crowded | PCR below 1 |
+| `news` | 0.20 | headline tone positive (keyword lexicon; quote/chart pages dropped) | headline tone negative |
+| `market` | 0.15 | NIFTY 50 up (fetched live); damped when India VIX > 20 | NIFTY down |
 
-Score >= +0.25 is **BUY**, <= -0.25 is **SELL**, otherwise **HOLD**. Missing
-inputs are skipped and their weight is shared out; if under 40% of the weight
-has data the agent says HOLD. Starting weights and thresholds are first
+Score >= +0.25 is **BUY CALL**, <= -0.25 is **BUY PUT**, otherwise **HOLD**.
+Missing inputs are skipped and their weight is shared out; if under 40% of the
+weight has data the agent says HOLD. Starting weights and thresholds are first
 guesses, not backtested; the journal below adjusts the weights over time.
 
 ## Daily journal (learning which signals work)
 
-`stock-agents daily` (or `scripts/daily.sh`) does one day's run:
+`stock-agents daily` (or `scripts/daily.sh`) does one run:
 
-1. `options-activity` picks the stocks; stocks with an open paper trade are kept too.
-2. Each stock's agent decides BUY / SELL / HOLD using the **current** weights.
-3. Paper trades: BUY opens a long, SELL opens a short (as with futures). A trade
-   closes at +3% (`--take-profit`), -2% (`--stop-loss`), or when the agent flips.
-4. On close it notes **what worked** (signals that pointed the right way) or
+1. `options-activity` picks the stocks. Each picked stock gets its own agent.
+2. Each agent decides BUY CALL / BUY PUT / HOLD using the **current** weights.
+3. Paper trades only: BUY CALL / BUY PUT buys one at-the-money option of the
+   nearest expiry at its last premium. Later runs mark it to that contract's
+   premium. It closes at +30% premium (`--take-profit`), -20% (`--stop-loss`),
+   when the agent flips, or at expiry (intrinsic value). Targets are guesses.
+4. **Swap-over:** the picks change as volume shifts. A stock that drops out keeps
+   its open trade (its agent keeps running) until an exit, but takes no new
+   entries. A stock that newly enters gets an agent. Weights are shared by all
+   agents and carry over.
+5. On close it notes **what worked** (signals that pointed the right way) or
    **what went wrong** (signals that misled, plus warnings that were outweighed).
-5. Weights: each win a signal was part of moves its weight **one step up**, each
+6. Weights: each win a signal was part of moves its weight **one step up**, each
    loss one step down. One step = 10% of its starting weight, kept within
    0.25x..3x (guesses). Three wins = three steps up.
-6. Writes `journal/JOURNAL.md` (readable: weights table, lessons, open trades)
+7. Writes `journal/JOURNAL.md` (readable: weights table, lessons, open trades)
    and `journal/journal.json` (state). `journal/` is git-ignored.
 
-No schedule is switched on. To run it every weekday after market close
-(7:30 PM IST, after the bhavcopy is out), add a cron line on a machine in India (NSE blocks most cloud IPs,
-so GitHub Actions runners usually cannot fetch NSE data):
+No schedule is switched on. `scripts/daily.sh` is ready for cron on a machine
+in India (NSE blocks most cloud IPs, so GitHub Actions runners usually cannot
+fetch NSE data). Example, every weekday at 3:00 PM IST:
 
 ```
-30 19 * * 1-5  /path/to/stock_market_agent/scripts/daily.sh --nifty-change 0
+0 15 * * 1-5  /path/to/stock_market_agent/scripts/daily.sh
 ```
-
-`--nifty-change` is entered by hand for now (GUESS: fetching it is a follow-up);
-leave it out to skip the market signal.
 
 ## Data source and limits
 

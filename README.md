@@ -11,6 +11,8 @@ schedule and combine their views (volume, order blocks, liquidity, ...).
 | `options-activity` | Top 3 stocks by **put volume** (put contracts traded, nearest expiry) and top 3 stocks **being sold** (near-month future down on the day with open interest rising, ranked by futures volume) |
 | `sentiment` | **One agent per stock** decides **BUY / SELL / HOLD** from market sentiment, with reasons. Signals only: it never places orders. |
 | `pipeline` | Runs `options-activity`, then a `sentiment` agent for each picked stock |
+| `daily` | The pipeline plus a **paper-trade journal**: opens/closes paper trades, notes what worked or went wrong, and steps each signal's weight up or down |
+| `journal` | Prints the current signal weights, lessons and open paper trades |
 
 Extra rankings for `options-activity`: `--rank put_writing` (fresh put OI added)
 and `--rank all_writing` (fresh put + call OI added).
@@ -50,16 +52,44 @@ It scores five inputs from -1 (bearish) to +1 (bullish) and takes a weighted ave
 
 | Input | Weight | Bullish when | Bearish when |
 |---|---|---|---|
-| `build_up` | 0.30 | futures price up + OI up (long build-up); short covering counts half | price down + OI up (short build-up); long unwinding counts half |
-| `oi_flow` | 0.20 | more fresh put OI written than call OI | more fresh call OI written |
-| `pcr` | 0.15 | put-call ratio (OI) above 1; damped above 1.8 as crowded | PCR below 1 |
-| `news` | 0.25 | headline tone positive (keyword lexicon) | headline tone negative |
+| `build_up` | 0.25 | futures price up + OI up (long build-up); short covering counts half | price down + OI up (short build-up); long unwinding counts half |
+| `candle` | 0.20 | bullish marubozu, hammer, close near the day's high | bearish marubozu, shooting star, close near the low |
+| `oi_flow` | 0.15 | more fresh put OI written than call OI | more fresh call OI written |
+| `pcr` | 0.10 | put-call ratio (OI) above 1; damped above 1.8 as crowded | PCR below 1 |
+| `news` | 0.20 | headline tone positive (keyword lexicon) | headline tone negative |
 | `market` | 0.10 | NIFTY up (`--nifty-change`); damped when VIX > 20 | NIFTY down |
 
 Score >= +0.25 is **BUY**, <= -0.25 is **SELL**, otherwise **HOLD**. Missing
 inputs are skipped and their weight is shared out; if under 40% of the weight
-has data the agent says HOLD. Weights and thresholds are first guesses, not
-backtested.
+has data the agent says HOLD. Starting weights and thresholds are first
+guesses, not backtested; the journal below adjusts the weights over time.
+
+## Daily journal (learning which signals work)
+
+`stock-agents daily` (or `scripts/daily.sh`) does one day's run:
+
+1. `options-activity` picks the stocks; stocks with an open paper trade are kept too.
+2. Each stock's agent decides BUY / SELL / HOLD using the **current** weights.
+3. Paper trades: BUY opens a long, SELL opens a short (as with futures). A trade
+   closes at +3% (`--take-profit`), -2% (`--stop-loss`), or when the agent flips.
+4. On close it notes **what worked** (signals that pointed the right way) or
+   **what went wrong** (signals that misled, plus warnings that were outweighed).
+5. Weights: each win a signal was part of moves its weight **one step up**, each
+   loss one step down. One step = 10% of its starting weight, kept within
+   0.25x..3x (guesses). Three wins = three steps up.
+6. Writes `journal/JOURNAL.md` (readable: weights table, lessons, open trades)
+   and `journal/journal.json` (state). `journal/` is git-ignored.
+
+No schedule is switched on. To run it every weekday after market close
+(4:15 PM IST), add a cron line on a machine in India (NSE blocks most cloud IPs,
+so GitHub Actions runners usually cannot fetch NSE data):
+
+```
+15 16 * * 1-5  /path/to/stock_market_agent/scripts/daily.sh --nifty-change 0
+```
+
+`--nifty-change` is entered by hand for now (GUESS: fetching it is a follow-up);
+leave it out to skip the market signal.
 
 ## Data source and limits
 

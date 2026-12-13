@@ -48,7 +48,7 @@ def add_sentiment_args(sp) -> None:
     sp.add_argument("--vix", type=float, help="India VIX level (damps the market signal when > 20)")
 
 
-def make_sentiment_team(args):
+def make_sentiment_team(args, journal=None):
     from stock_agents.sentiment.models import MarketContext
     from stock_agents.sentiment.news import FixtureNews, GoogleNewsRSS, NoNews
 
@@ -59,7 +59,7 @@ def make_sentiment_team(args):
     else:
         news = GoogleNewsRSS()
     market = MarketContext(args.nifty_change, args.vix) if args.nifty_change is not None else None
-    return get_agent("sentiment", news=news, market=market, verbose=args.verbose)
+    return get_agent("sentiment", news=news, market=market, journal=journal, verbose=args.verbose)
 
 
 def print_decisions(team) -> None:
@@ -103,8 +103,57 @@ def main(argv: list[str] | None = None) -> int:
     add_source_args(pl)
     add_sentiment_args(pl)
 
+    dl = sub.add_parser("daily", help="Daily run: pick stocks, decide, settle paper trades, update the journal")
+    dl.add_argument("--top", type=int, default=3)
+    dl.add_argument("--rank", nargs="+", choices=RANKINGS, default=list(DEFAULT_RANKINGS))
+    dl.add_argument("--limit", type=int, help="Only the first N F&O symbols (quick test)")
+    dl.add_argument("--journal-dir", default="journal", help="Where journal.json and JOURNAL.md live")
+    dl.add_argument("--take-profit", type=float, default=3.0, help="Close a paper trade at this %% gain")
+    dl.add_argument("--stop-loss", type=float, default=2.0, help="Close a paper trade at this %% loss")
+    add_source_args(dl)
+    add_sentiment_args(dl)
+
+    jr = sub.add_parser("journal", help="Show signal weights, lessons and open paper trades")
+    jr.add_argument("--journal-dir", default="journal")
+
     args = p.parse_args(argv)
+
+    if args.agent == "journal":
+        from stock_agents.sentiment.journal import PaperJournal
+
+        print(PaperJournal(f"{args.journal_dir}/journal.json").report())
+        return 0
+
     source = make_source(args)
+
+    if args.agent == "daily":
+        from pathlib import Path
+
+        from stock_agents.sentiment.journal import PaperJournal
+        from stock_agents.sentiment.stock_agent import DEFAULT_WEIGHTS
+
+        jdir = Path(args.journal_dir)
+        journal = PaperJournal(jdir / "journal.json", args.take_profit, args.stop_loss)
+        symbols = source.fo_symbols()[: args.limit] if args.limit else None
+        picker = get_agent("options-activity", top=args.top, rankings=tuple(args.rank), verbose=args.verbose)
+        picks = picker.run(source, symbols)
+        chosen = list(dict.fromkeys(r.symbol for rows in picks.rankings.values() for r in rows))
+        # Keep watching stocks we hold a paper position in, so they can be closed.
+        chosen += [s for s in journal.open if s not in chosen]
+        team = make_sentiment_team(args, journal)
+        result = team.run(source, chosen)
+        events = journal.update(team.decisions, team.prices)
+        journal.save()
+        (jdir / "JOURNAL.md").write_text(journal.to_markdown(dict(DEFAULT_WEIGHTS), events))
+        print_result(picks)
+        print_decisions(team)
+        for n in result.notes:
+            print(f"\n{n}")
+        print("\nPaper trades:")
+        for e in events or ["no changes"]:
+            print(f"  {e}")
+        print(f"\nJournal updated: {jdir / 'JOURNAL.md'}")
+        return 0
 
     if args.agent == "options-activity":
         symbols = args.symbols

@@ -10,10 +10,11 @@ from stock_agents.sentiment.models import Action, Decision, MarketContext, NewsI
 
 # GUESS: starting weights, to be tuned once there is history to backtest against.
 DEFAULT_WEIGHTS: dict[str, float] = {
-    "build_up": 0.30,  # futures price vs OI
-    "oi_flow": 0.20,   # fresh put writing vs call writing
-    "pcr": 0.15,       # put-call ratio on OI
-    "news": 0.25,      # headline tone
+    "build_up": 0.25,  # futures price vs OI
+    "candle": 0.20,    # today's candle pattern
+    "oi_flow": 0.15,   # fresh put writing vs call writing
+    "pcr": 0.10,       # put-call ratio on OI
+    "news": 0.20,      # headline tone
     "market": 0.10,    # NIFTY direction
 }
 
@@ -40,6 +41,7 @@ class StockSentimentAgent:
         w = self.weights
         candidates = [
             signals.futures_build_up(snap, w.get("build_up", 0)),
+            signals.candle_pattern(snap, w.get("candle", 0)),
             signals.option_writing_flow(snap, w.get("oi_flow", 0)),
             signals.put_call_ratio(snap, w.get("pcr", 0)),
             signals.news_sentiment(news or [], w.get("news", 0)),

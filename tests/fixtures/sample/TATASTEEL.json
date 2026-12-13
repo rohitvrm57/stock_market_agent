@@ -179,7 +179,11 @@
      "expiryDate": "30-Dec-2026",
      "lastPrice": 150,
      "pChange": -2.1,
-     "numberOfContractsTraded": 80000
+     "numberOfContractsTraded": 80000,
+     "openPrice": 153,
+     "highPrice": 153.5,
+     "lowPrice": 149.8,
+     "prevClose": 153.22
     },
     "marketDeptOrderBook": {
      "tradeInfo": {
@@ -209,7 +213,11 @@
      "expiryDate": "27-Jan-2027",
      "lastPrice": 150,
      "pChange": -2.1,
-     "numberOfContractsTraded": 100
+     "numberOfContractsTraded": 100,
+     "openPrice": 153,
+     "highPrice": 153.5,
+     "lowPrice": 149.8,
+     "prevClose": 153.22
     },
     "marketDeptOrderBook": {
      "tradeInfo": {

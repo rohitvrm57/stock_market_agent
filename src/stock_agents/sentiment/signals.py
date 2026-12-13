@@ -124,3 +124,36 @@ def market_trend(ctx: MarketContext | None, weight: float) -> SignalComponent | 
         score *= 0.5
         reason += f", VIX {ctx.india_vix:.1f} (high, read damped)"
     return SignalComponent("market", score, weight, reason)
+
+
+def candle_pattern(snap: StockSnapshot, weight: float) -> SignalComponent | None:
+    """Reads today's single candle on the near-month future (open, high, low, last).
+
+    Patterns: marubozu (strong body), hammer (long lower wick, buyers stepped in),
+    shooting star (long upper wick, sellers stepped in), doji (indecision).
+    Otherwise a blend of body direction and where the close sits in the day's range.
+    GUESS: one daily candle only; multi-candle patterns (engulfing, etc.) need history.
+    """
+    f = snap.future
+    if not f or f.open is None or f.high is None or f.low is None:
+        return None
+    o, h, l, c = f.open, f.high, f.low, f.last_price
+    rng = h - l
+    if rng <= 0:
+        return None
+    body = (c - o) / rng
+    upper = (h - max(o, c)) / rng
+    lower = (min(o, c) - l) / rng
+    close_loc = ((c - l) - (h - c)) / rng
+    if abs(body) >= 0.8:
+        label, score = ("bullish marubozu", 1.0) if body > 0 else ("bearish marubozu", -1.0)
+    elif lower >= 0.6 and abs(body) <= 0.3:
+        label, score = "hammer", 0.6
+    elif upper >= 0.6 and abs(body) <= 0.3:
+        label, score = "shooting star", -0.6
+    elif abs(body) < 0.1:
+        label, score = "doji", 0.0
+    else:
+        score = _clamp(0.6 * body + 0.4 * close_loc)
+        label = "bullish candle" if score > 0 else "bearish candle"
+    return SignalComponent("candle", score, weight, f"{label}: O {o:g} H {h:g} L {l:g} C {c:g}")

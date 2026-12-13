@@ -40,3 +40,31 @@ def test_cli_prints_top3(capsys):
     out = capsys.readouterr().out
     assert "Top by put volume" in out and "Top being sold" in out
     assert "1. TATASTEEL" in out
+
+
+def test_nse_client_survives_missing_futures(monkeypatch):
+    import json
+
+    from stock_agents.data.nse import NSEClient, NSEError
+
+    raw = json.loads((SAMPLE / "SBIN.json").read_text())
+
+    def fake_get(self, path, params=None):
+        if path == "/api/master-quote":
+            return ["SBIN", "RELIANCE", "SBIN"]
+        if path == "/api/option-chain-contract-info":
+            return {"expiryDates": ["30-Dec-2026"]}
+        if path == "/api/option-chain-v3":
+            return raw["option_chain"]
+        raise NSEError(f"HTTP 404 for {path} (endpoint gone)")
+
+    monkeypatch.setattr(NSEClient, "_get", fake_get)
+    client = NSEClient()
+    assert client.fo_symbols() == ["RELIANCE", "SBIN"]
+    snap = client.snapshot("SBIN")
+    assert snap.future is None and snap.chain.strikes
+
+    res = OptionsActivityAgent(top=3).run(client, ["SBIN"])
+    assert symbols(res, "put_volume") == ["SBIN"]
+    assert res.rankings["being_sold"] == []
+    assert any("No futures data" in n for n in res.notes)

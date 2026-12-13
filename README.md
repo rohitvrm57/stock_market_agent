@@ -36,6 +36,10 @@ pytest
 The default source is the NSE website's own JSON endpoints (`src/stock_agents/data/nse.py`).
 
 - **No API key needed**, but the endpoints are unofficial and change without notice.
+- Live check on 2026-12-14: the option chain (`option-chain-v3`) and F&O list
+  (`master-quote`) work, but `quote-derivative` (futures) returns 404. Until a
+  futures source is added, the **being sold** list comes back empty with a note;
+  the put-volume list still works.
 - NSE wants browser-like headers and cookies from its home page; the client handles that.
 - NSE throttles and often blocks cloud/datacenter IPs. Run from a home or office connection in India.
 - Calls are spaced out (`--delay`, default 0.4 s). A full scan of ~200 stocks is

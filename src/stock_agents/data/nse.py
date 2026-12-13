@@ -82,6 +82,9 @@ class NSEClient:
                         return r.json()
                     except ValueError as e:
                         err = e
+                elif r.status_code == 404:
+                    # Endpoint removed by NSE: retrying will not help.
+                    raise NSEError(f"HTTP 404 for {path} (endpoint gone)")
                 else:
                     err = NSEError(f"HTTP {r.status_code} for {path}")
             # Cookies expired or we were throttled: start a fresh session.
@@ -91,14 +94,21 @@ class NSEClient:
 
     # -- MarketDataSource ---------------------------------------------------
     def fo_symbols(self) -> list[str]:
-        data = self._get("/api/equity-stockIndices", {"index": "SECURITIES IN F&O"})
-        return sorted(
-            row["symbol"] for row in data.get("data", []) if row.get("symbol") and row.get("priority", 0) == 0
-        )
+        # /api/master-quote lists every F&O underlying (218 stocks when checked
+        # live on 2026-12-14). The older equity-stockIndices endpoint now 404s.
+        data = self._get("/api/master-quote")
+        if isinstance(data, dict):
+            data = data.get("data") or data.get("symbols") or []
+        return sorted({str(x.get("symbol") if isinstance(x, dict) else x) for x in data if x})
 
     def snapshot(self, symbol: str) -> StockSnapshot:
         raw_chain = self._raw_option_chain(symbol)
-        raw_fut = self._get("/api/quote-derivative", {"symbol": symbol})
+        # Futures are optional: /api/quote-derivative returned 404 on
+        # 2026-12-14, so a missing future must not drop the stock's options data.
+        try:
+            raw_fut = self._get("/api/quote-derivative", {"symbol": symbol})
+        except NSEError:
+            raw_fut = {}
         if self.save_dir:
             self.save_dir.mkdir(parents=True, exist_ok=True)
             (self.save_dir / f"{symbol}.json").write_text(
@@ -111,16 +121,13 @@ class NSEClient:
         )
 
     def _raw_option_chain(self, symbol: str) -> dict:
-        # GUESS: NSE moved the website to "option-chain-v3" (needs an expiry)
-        # in 2025. Try that for the nearest expiry, then the older endpoint.
-        try:
-            info = self._get("/api/option-chain-contract-info", {"symbol": symbol})
-            expiry = info["expiryDates"][0]
-            return self._get(
-                "/api/option-chain-v3", {"type": "Equity", "symbol": symbol, "expiry": expiry}
-            )
-        except (NSEError, KeyError, IndexError):
-            return self._get("/api/option-chain-equities", {"symbol": symbol})
+        # option-chain-v3 needs an expiry; take the nearest one. Confirmed
+        # working live on 2026-12-14 (the old option-chain-equities returns {}).
+        info = self._get("/api/option-chain-contract-info", {"symbol": symbol})
+        expiries = info.get("expiryDates") or []
+        if not expiries:
+            raise NSEError(f"No expiries for {symbol}")
+        return self._get("/api/option-chain-v3", {"type": "Equity", "symbol": symbol, "expiry": expiries[0]})
 
 
 # -- Parsing (pure functions, tested offline) --------------------------------

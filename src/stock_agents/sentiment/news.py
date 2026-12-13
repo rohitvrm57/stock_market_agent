@@ -1,0 +1,99 @@
+"""News headlines and a simple headline tone scorer.
+
+GUESS: a keyword lexicon is a first version. It can be swapped for an LLM or a
+finance sentiment model (e.g. FinBERT) behind the same ``headline_score`` call.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from typing import Protocol
+from urllib.parse import quote_plus
+
+from stock_agents.sentiment.models import NewsItem
+
+POSITIVE = {
+    "surge", "surges", "soar", "soars", "jump", "jumps", "rally", "rallies", "gain", "gains",
+    "beat", "beats", "record", "upgrade", "upgrades", "upgraded", "buy", "outperform",
+    "profit", "growth", "strong", "bullish", "order", "orders", "wins", "win", "approval",
+    "approves", "expansion", "dividend", "buyback", "rises", "rise", "higher", "boost",
+}
+NEGATIVE = {
+    "fall", "falls", "plunge", "plunges", "slump", "slumps", "drop", "drops", "crash",
+    "miss", "misses", "downgrade", "downgrades", "downgraded", "sell", "underperform",
+    "loss", "losses", "weak", "bearish", "probe", "penalty", "fine", "fraud", "raid",
+    "default", "lower", "cut", "cuts", "decline", "declines", "resigns", "ban", "slips",
+}
+NEGATORS = {"not", "no", "never", "without"}
+
+_WORD = re.compile(r"[a-z]+")
+
+
+def headline_score(text: str) -> float:
+    """Tone of one headline in [-1, 1]; 0 when no keyword matched."""
+    words = _WORD.findall(text.lower())
+    pos = neg = 0
+    for i, w in enumerate(words):
+        flip = i > 0 and words[i - 1] in NEGATORS
+        if w in POSITIVE:
+            neg, pos = (neg + 1, pos) if flip else (neg, pos + 1)
+        elif w in NEGATIVE:
+            pos, neg = (pos + 1, neg) if flip else (pos, neg + 1)
+    if pos + neg == 0:
+        return 0.0
+    return (pos - neg) / (pos + neg)
+
+
+class NewsSource(Protocol):
+    def headlines(self, symbol: str) -> list[NewsItem]:
+        ...
+
+
+class NoNews:
+    def headlines(self, symbol: str) -> list[NewsItem]:
+        return []
+
+
+class FixtureNews:
+    """Reads ``{"SYMBOL": ["headline", ...]}`` from a JSON file (offline tests and replays)."""
+
+    def __init__(self, path: str | Path):
+        self.data = json.loads(Path(path).read_text())
+
+    def headlines(self, symbol: str) -> list[NewsItem]:
+        return [NewsItem(h) if isinstance(h, str) else NewsItem(**h) for h in self.data.get(symbol, [])]
+
+
+class GoogleNewsRSS:
+    """Recent headlines from the public Google News RSS search feed. No API key.
+
+    UNTESTED against the live feed (not reachable from the build machine).
+    """
+
+    URL = "https://news.google.com/rss/search?q={q}&hl=en-IN&gl=IN&ceid=IN:en"
+
+    def __init__(self, max_items: int = 15, timeout: float = 10.0):
+        self.max_items = max_items
+        self.timeout = timeout
+
+    def headlines(self, symbol: str) -> list[NewsItem]:
+        import requests
+
+        q = quote_plus(f"{symbol} share NSE when:2d")
+        resp = requests.get(self.URL.format(q=q), timeout=self.timeout,
+                            headers={"User-Agent": "Mozilla/5.0"})
+        resp.raise_for_status()
+        return parse_rss(resp.text)[: self.max_items]
+
+
+def parse_rss(xml_text: str) -> list[NewsItem]:
+    root = ET.fromstring(xml_text)
+    items = []
+    for it in root.iter("item"):
+        title = (it.findtext("title") or "").strip()
+        if title:
+            items.append(NewsItem(title, (it.findtext("source") or "").strip(), (it.findtext("pubDate") or "").strip()))
+    return items

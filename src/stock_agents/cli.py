@@ -16,7 +16,56 @@ TITLES = {
     "being_sold": "Top being sold (futures price down + OI up, by volume)",
     "put_writing": "Top by put writing (fresh put OI added)",
     "all_writing": "Top by option writing (fresh put + call OI added)",
+    "buy": "BUY",
+    "sell": "SELL",
+    "hold": "HOLD",
 }
+
+
+def make_source(args):
+    if args.from_dir:
+        from stock_agents.data.fixture import FixtureSource
+
+        return FixtureSource(args.from_dir)
+    from stock_agents.data.nse import NSEClient
+
+    return NSEClient(delay=args.delay, save_dir=args.save_raw)
+
+
+def add_source_args(sp) -> None:
+    sp.add_argument("--from-dir", help="Replay saved raw NSE JSON instead of calling NSE")
+    sp.add_argument("--save-raw", help="Save raw NSE JSON per symbol to this directory")
+    sp.add_argument("--delay", type=float, default=0.4, help="Seconds between NSE calls")
+    sp.add_argument("--json", action="store_true", help="Print JSON instead of a table")
+    sp.add_argument("-v", "--verbose", action="store_true")
+
+
+def add_sentiment_args(sp) -> None:
+    g = sp.add_mutually_exclusive_group()
+    g.add_argument("--news-file", help='Headlines from a JSON file {"SYMBOL": ["headline", ...]}')
+    g.add_argument("--no-news", action="store_true", help="Decide without news headlines")
+    sp.add_argument("--nifty-change", type=float, help="NIFTY 50 %% change today, for the market signal")
+    sp.add_argument("--vix", type=float, help="India VIX level (damps the market signal when > 20)")
+
+
+def make_sentiment_team(args):
+    from stock_agents.sentiment.models import MarketContext
+    from stock_agents.sentiment.news import FixtureNews, GoogleNewsRSS, NoNews
+
+    if args.no_news:
+        news = NoNews()
+    elif args.news_file:
+        news = FixtureNews(args.news_file)
+    else:
+        news = GoogleNewsRSS()
+    market = MarketContext(args.nifty_change, args.vix) if args.nifty_change is not None else None
+    return get_agent("sentiment", news=news, market=market, verbose=args.verbose)
+
+
+def print_decisions(team) -> None:
+    print("\nPer-stock sentiment agents (signals only, no orders placed)")
+    for d in team.decisions:
+        print(d.explain())
 
 
 def print_result(result: AgentResult) -> None:
@@ -34,38 +83,70 @@ def print_result(result: AgentResult) -> None:
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="stock-agents")
     sub = p.add_subparsers(dest="agent", required=True)
+
     oa = sub.add_parser("options-activity", help="Top stocks by put volume and by selling pressure")
     oa.add_argument("--top", type=int, default=3)
     oa.add_argument("--rank", nargs="+", choices=RANKINGS, default=list(DEFAULT_RANKINGS))
     oa.add_argument("--symbols", nargs="+", help="Only these symbols (default: all F&O stocks)")
     oa.add_argument("--limit", type=int, help="Only the first N F&O symbols (quick test)")
-    oa.add_argument("--from-dir", help="Replay saved raw NSE JSON instead of calling NSE")
-    oa.add_argument("--save-raw", help="Save raw NSE JSON per symbol to this directory")
-    oa.add_argument("--delay", type=float, default=0.4, help="Seconds between NSE calls")
-    oa.add_argument("--json", action="store_true", help="Print JSON instead of a table")
-    oa.add_argument("-v", "--verbose", action="store_true")
+    add_source_args(oa)
+
+    se = sub.add_parser("sentiment", help="One agent per stock decides BUY / SELL / HOLD")
+    se.add_argument("--symbols", nargs="+", required=True, help="Stocks to run an agent for")
+    add_source_args(se)
+    add_sentiment_args(se)
+
+    pl = sub.add_parser("pipeline", help="options-activity picks stocks, then one sentiment agent per pick")
+    pl.add_argument("--top", type=int, default=3)
+    pl.add_argument("--rank", nargs="+", choices=RANKINGS, default=list(DEFAULT_RANKINGS))
+    pl.add_argument("--limit", type=int, help="Only the first N F&O symbols (quick test)")
+    add_source_args(pl)
+    add_sentiment_args(pl)
+
     args = p.parse_args(argv)
+    source = make_source(args)
 
-    if args.from_dir:
-        from stock_agents.data.fixture import FixtureSource
+    if args.agent == "options-activity":
+        symbols = args.symbols
+        if not symbols and args.limit:
+            symbols = source.fo_symbols()[: args.limit]
+        agent = get_agent(args.agent, top=args.top, rankings=tuple(args.rank), verbose=args.verbose)
+        result = agent.run(source, symbols)
+        if args.json:
+            json.dump(result.to_dict(), sys.stdout, indent=2)
+            print()
+        else:
+            print_result(result)
+        return 0
 
-        source = FixtureSource(args.from_dir)
-    else:
-        from stock_agents.data.nse import NSEClient
+    if args.agent == "sentiment":
+        team = make_sentiment_team(args)
+        result = team.run(source, [s.upper() for s in args.symbols])
+        if args.json:
+            json.dump({**result.to_dict(), "decisions": [d.to_dict() for d in team.decisions]}, sys.stdout, indent=2)
+            print()
+        else:
+            print_decisions(team)
+            for n in result.notes:
+                print(f"\n{n}")
+        return 0
 
-        source = NSEClient(delay=args.delay, save_dir=args.save_raw)
-
-    symbols = args.symbols
-    if not symbols and args.limit:
-        symbols = source.fo_symbols()[: args.limit]
-
-    agent = get_agent(args.agent, top=args.top, rankings=tuple(args.rank), verbose=args.verbose)
-    result = agent.run(source, symbols)
+    # pipeline
+    symbols = source.fo_symbols()[: args.limit] if args.limit else None
+    picker = get_agent("options-activity", top=args.top, rankings=tuple(args.rank), verbose=args.verbose)
+    picks = picker.run(source, symbols)
+    chosen = list(dict.fromkeys(r.symbol for rows in picks.rankings.values() for r in rows))
+    team = make_sentiment_team(args)
+    result = team.run(source, chosen)
     if args.json:
-        json.dump(result.to_dict(), sys.stdout, indent=2)
+        json.dump({"picks": picks.to_dict(), "sentiment": result.to_dict(),
+                   "decisions": [d.to_dict() for d in team.decisions]}, sys.stdout, indent=2)
         print()
     else:
-        print_result(result)
+        print_result(picks)
+        print_decisions(team)
+        for n in result.notes:
+            print(f"\n{n}")
     return 0
 
 

@@ -64,8 +64,9 @@ def _date(s: str) -> date | None:
     return None
 
 
-def parse_option_bhavcopy(text: str, trade_date: date) -> dict[str, OptionChain]:
-    """Nearest-expiry (strictly after ``trade_date``) option chain per stock."""
+def parse_option_bhavcopy(text: str, trade_date: date, min_days_to_expiry: int = 1) -> dict[str, OptionChain]:
+    """Option chain per stock for the nearest expiry at least ``min_days_to_expiry`` calendar
+    days after ``trade_date`` (so near expiry the chain has already rolled to next month)."""
     reader = csv.DictReader(io.StringIO(text))
     reader.fieldnames = [f.strip() for f in reader.fieldnames or []]
     by_sym: dict[str, list[dict]] = defaultdict(list)
@@ -79,7 +80,7 @@ def parse_option_bhavcopy(text: str, trade_date: date) -> dict[str, OptionChain]
         for r in rows:
             e = _s(r, "XpryDt", "EXPIRY_DT")
             d = _date(e)
-            if d and d > trade_date:  # on expiry day, already use the next expiry for new trades
+            if d and (d - trade_date).days >= min_days_to_expiry:
                 expiries[e] = d
         if not expiries:
             continue
@@ -108,6 +109,35 @@ def parse_option_bhavcopy(text: str, trade_date: date) -> dict[str, OptionChain]
         chains[sym] = OptionChain(sym, underlying, trade_date.isoformat(),
                                   [strikes[k] for k in sorted(strikes)])
     return chains
+
+
+def parse_option_quotes(text: str) -> dict[tuple[str, float, str, str], tuple[float, float, float, float]]:
+    """(open, high, low, close) premium per traded stock option contract, keyed like parse_open_premiums."""
+    reader = csv.DictReader(io.StringIO(text))
+    reader.fieldnames = [f.strip() for f in reader.fieldnames or []]
+    out = {}
+    for r in reader:
+        if _s(r, "FinInstrmTp", "INSTRUMENT").upper() not in STOCK_OPTIONS:
+            continue
+        c = _f(r, "ClsPric", "CLOSE")
+        if c <= 0:
+            continue
+        o, h, lo = _f(r, "OpnPric", "OPEN") or c, _f(r, "HghPric", "HIGH") or c, _f(r, "LwPric", "LOW") or c
+        side = "CALL" if _s(r, "OptnTp", "OPTION_TYP").upper().startswith("C") else "PUT"
+        out[(_s(r, "TckrSymb", "SYMBOL"), _f(r, "StrkPric", "STRIKE_PR"),
+             _display_expiry(_s(r, "XpryDt", "EXPIRY_DT")), side)] = (o, h, lo, c)
+    return out
+
+
+def underlying_closes(text: str) -> dict[str, float]:
+    reader = csv.DictReader(io.StringIO(text))
+    reader.fieldnames = [f.strip() for f in reader.fieldnames or []]
+    out: dict[str, float] = {}
+    for r in reader:
+        px = _f(r, "UndrlygPric")
+        if px:
+            out.setdefault(_s(r, "TckrSymb", "SYMBOL"), px)
+    return out
 
 
 def parse_open_premiums(text: str) -> dict[tuple[str, float, str, str], float]:

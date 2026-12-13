@@ -118,7 +118,7 @@ def test_buy_call_opens_atm_and_win_steps_weight_up(tmp_path):
     t = j.closed[0]
     assert "WIN" in events[0] and t.worked == ["news", "opt_build_up"] and t.pnl_pct == 40.0
     w = j.learned_weights({"news": 0.2, "opt_build_up": 0.3, "pcr": 0.15})
-    assert w["news"] == round(0.2 * 1.1, 4) and w["pcr"] == 0.15  # pcr was not part of the call
+    assert w["news"] == round(0.2 * 1.03, 4) and w["pcr"] == 0.15  # pcr was not part of the call
 
 
 def test_buy_put_loss_records_what_went_wrong(tmp_path):
@@ -137,7 +137,7 @@ def test_three_wins_three_steps_up_and_floor(tmp_path):
         j.update([decision(f"S{i}", Action.BUY_CALL, news=0.9)], {f"S{i}": chain(f"S{i}", 100, 10, 10)})
         j.update([], {f"S{i}": chain(f"S{i}", 104, 14, 6)})
     assert j.input_stats()["news"]["steps"] == 3
-    assert j.learned_weights({"news": 0.2})["news"] == round(0.2 * 1.3, 4)
+    assert j.learned_weights({"news": 0.2})["news"] == round(0.2 * 1.09, 4)
     for i in range(40):  # many losses: weight floors at 0.25x, never zero
         j.update([decision(f"L{i}", Action.BUY_CALL, news=0.9)], {f"L{i}": chain(f"L{i}", 100, 10, 10)})
         j.update([], {f"L{i}": chain(f"L{i}", 97, 7, 13)})

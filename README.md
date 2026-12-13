@@ -81,8 +81,9 @@ guesses, not backtested; the journal below adjusts the weights over time.
 5. On close it notes **what worked** (signals that pointed the right way) or
    **what went wrong** (signals that misled, plus warnings that were outweighed).
 6. Weights: each win a signal was part of moves its weight **one step up**, each
-   loss one step down. One step = 10% of its starting weight, kept within
-   0.25x..3x (guesses). Three wins = three steps up.
+   loss one step down, counting only the **last 30 closed trades**. One step =
+   3% of its starting weight, kept within
+   0.25x..3x. Three wins = three steps up.
 7. Writes `journal/JOURNAL.md` (readable: weights table, lessons, open trades)
    and `journal/journal.json` (state). `journal/` is git-ignored.
 
@@ -113,8 +114,10 @@ the paper trades and the weight steps, one day at a time:
   "Weights over time" table show the weights after every day.
 - Orders decided on day D are filled at day D+1's **opening** premium (entries and
   "agent flipped" exits), since end-of-day data is only out after the close.
-- Targets, stops and expiry are checked on each day's closing premium (intraday
-  highs/lows are not seen). News is off: past headlines can't be rebuilt.
+- Targets and stops use each day's high/low premium (stop first if both were
+  touched; at the open if the price gapped through). Options expiring within 7
+  days are skipped for new trades (roll to next month), and options under Rs 2
+  are skipped. News is off: past headlines can't be rebuilt.
 - Uses a separate journal (`journal_backtest/`, wiped at the start of each run).
 
 ## Data source and limits

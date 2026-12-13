@@ -53,7 +53,7 @@ class FakeArchive:
 
 def test_backtest_fills_at_next_open_and_settles(tmp_path):
     # Day 1 close: AAA call buying (bullish) -> order BUY CALL 100 CE for the next open.
-    # Day 2: opens at 5.5 (fill), closes at 7.7 (+40%) -> target hit at the close.
+    # Day 2: opens at 5.5 (fill), high 7.7 -> +30% target 7.15 hit intraday.
     d1 = day("2026-12-07", 100, [
         row("2026-12-07", "AAA", "2026-12-29", 100, "CE", 5, 4, 100, 1000, 800, 5000),
         row("2026-12-07", "AAA", "2026-12-29", 100, "PE", 4, 4.5, 100, 2000, 100, 6000),
@@ -68,7 +68,7 @@ def test_backtest_fills_at_next_open_and_settles(tmp_path):
     assert "ORDER OPEN  AAA 100 CE (BUY CALL) -> next open" in text
     assert "OPEN  BUY CALL AAA 100 CE 29-Dec-2026 @ 5.5 (paper)" in text  # not day 1's close of 5
     t = journal.closed[0]
-    assert t.entry_price == 5.5 and t.exit_price == 7.7 and t.outcome == "WIN" and t.entry_time.startswith("2026-12-08T09:15")
+    assert t.entry_price == 5.5 and t.exit_price == 7.15 and t.outcome == "WIN" and t.entry_time.startswith("2026-12-08T09:15")
     md = (tmp_path / "BACKTEST.md").read_text()
     assert "# Backtest 2026-12-07 to 2026-12-08 (2 trading days)" in md and "| opt_build_up |" in md
 
@@ -138,9 +138,9 @@ def test_daily_review_updates_weights_used_next_day(tmp_path):
                                 date(2026, 12, 7), date(2026, 12, 8), tmp_path)
     text = "\n".join(log)
     assert "REVIEW no trades closed today" in text and "REVIEW WIN AAA 100 CE" in text
-    assert "changed: opt_build_up 0.3->0.33" in text
+    assert "changed: opt_build_up 0.3->0.309" in text
     rows = (tmp_path / "weights_history.csv").read_text().splitlines()
-    assert rows[0].startswith("date,closed,wins,opt_build_up") and rows[2].startswith("2026-12-08,1,1,0.33")
+    assert rows[0].startswith("date,closed,wins,opt_build_up") and rows[2].startswith("2026-12-08,1,1,0.309")
     assert "## Weights over time" in (tmp_path / "BACKTEST.md").read_text()
 
 
@@ -157,7 +157,7 @@ def test_next_day_decisions_use_reviewed_weights(tmp_path, monkeypatch):
 
     monkeypatch.setattr(sentiment_team.SentimentTeam, "__init__", spy)
     test_daily_review_updates_weights_used_next_day(tmp_path)
-    assert seen[0]["opt_build_up"] == 0.3 and seen[1]["opt_build_up"] == 0.33
+    assert seen[0]["opt_build_up"] == 0.3 and seen[1]["opt_build_up"] == 0.309
 
 
 def test_expiry_day_rolls_new_trades_and_settles_old(tmp_path):
@@ -167,3 +167,59 @@ def test_expiry_day_rolls_new_trades_and_settles_old(tmp_path):
     ])
     ch = parse_option_bhavcopy(text, date(2026, 12, 29))["AAA"]
     assert {st.expiry for st in ch.strikes} == {"26-Jan-2027"}
+
+
+def test_settle_day_intraday_stop_gap_and_expiry(tmp_path):
+    from stock_agents.sentiment.backtest import settle_day
+    from stock_agents.sentiment.journal import PaperJournal
+    from stock_agents.sentiment.models import Action, Decision
+
+    j = PaperJournal(tmp_path / "j.json")
+    dec = Decision("A", Action.BUY_CALL, 0.5, 1.0, [])
+    for sym in ("A", "B", "C"):
+        j.open_trade(Decision(sym, Action.BUY_CALL, 0.5, 1.0, []), 100, "29-Dec-2026", 10, 100, "2026-12-07T09:15")
+    quotes = {("A", 100, "29-Dec-2026", "CALL"): (10, 10.5, 7.5, 9),    # low 7.5 <= stop 8 -> exit at 8
+              ("B", 100, "29-Dec-2026", "CALL"): (6, 7, 5, 6.5),        # gapped below stop -> exit at open 6
+              ("C", 100, "29-Dec-2026", "CALL"): (10, 11, 9.5, 10.4)}   # no exit -> mark 10.4
+    ev = settle_day(j, quotes, {}, date(2026, 12, 8), "o", "c")
+    exits = {t.symbol: (t.exit_price, t.exit_reason) for t in j.closed}
+    assert exits["A"] == (8.0, "stop-loss 20% hit intraday")
+    assert exits["B"][0] == 6 and "gapped" in exits["B"][1]
+    assert j.open["C"].last_price == 10.4 and any(e.startswith("MARK") for e in ev)
+    del dec
+
+
+def test_min_premium_and_near_expiry_roll():
+    from stock_agents.sentiment.journal import PaperJournal
+    from stock_agents.sentiment.models import Action, Decision
+
+    text = day("2026-12-24", 100, [
+        row("2026-12-24", "AAA", "2026-12-29", 100, "PE", 1.2, 1, 100, 10, 0, 1),  # 5 days left: skipped
+        row("2026-12-24", "AAA", "2027-01-26", 100, "PE", 6, 5, 100, 1000, 10, 50),
+        row("2026-12-24", "AAA", "2027-01-26", 90, "PE", 1.5, 1, 100, 1000, 10, 50),
+    ])
+    ch = parse_option_bhavcopy(text, date(2026, 12, 24), min_days_to_expiry=7)["AAA"]
+    assert {st.expiry for st in ch.strikes} == {"26-Jan-2027"}
+    dec = Decision("AAA", Action.BUY_PUT, -0.5, 1.0, [])
+    assert PaperJournal.entry_contract(dec, ch) == (100, "26-Jan-2027", 6)
+    ch.strikes = [st for st in ch.strikes if st.strike == 90]  # only a Rs 1.5 option left
+    assert PaperJournal.entry_contract(dec, ch) is None
+
+
+def test_weights_recover_with_recent_window(tmp_path):
+    from stock_agents.sentiment.journal import PaperJournal
+    from stock_agents.sentiment.models import Action, Decision, SignalComponent
+
+    j = PaperJournal(tmp_path / "j.json")
+    comps = [SignalComponent("news", 0.9, 0.2, "x")]
+
+    def trade(i, win):
+        j.open_trade(Decision(f"S{i}", Action.BUY_CALL, 0.5, 1.0, comps), 100, "29-Dec-2026", 10, 100, "t")
+        j.close(f"S{i}", 14 if win else 7, "t", "x")
+
+    for i in range(30):
+        trade(i, False)
+    assert j.learned_weights({"news": 0.2})["news"] == round(0.2 * 0.25, 4)  # 1 - 0.03*30 -> floor
+    for i in range(30, 60):
+        trade(i, True)  # the old losses roll out of the 30-trade window
+    assert j.learned_weights({"news": 0.2})["news"] == round(0.2 * 1.9, 4)

@@ -9,8 +9,12 @@ decisions are made.
 
 Fills are strict: end-of-day data is only out after the close, so a decision
 made on day D's data is filled at the NEXT trading day's opening premium (both
-new entries and "agent flipped" exits). Target, stop-loss and expiry exits are
-checked against each day's closing premium.
+new entries and "agent flipped" exits). Targets and stops use each day's high
+and low premium: a stop triggers at the stop level when the low reaches it (at
+the open if it gapped through), a target likewise on the high; if both levels
+were touched on one day the stop is assumed first (conservative). New trades
+skip options expiring within ``min_days_to_expiry`` days (roll to next month)
+and options cheaper than the journal's minimum premium.
 
 Limits of end-of-day replay:
 * news headlines can't be rebuilt for past days, so the news signal is off;
@@ -30,10 +34,11 @@ from stock_agents.data.bhavcopy import (
     BhavcopyArchive,
     BhavcopyDaySource,
     parse_index_close,
-    parse_open_premiums,
     parse_option_bhavcopy,
+    parse_option_quotes,
+    underlying_closes,
 )
-from stock_agents.sentiment.journal import PaperJournal
+from stock_agents.sentiment.journal import PaperJournal, _expiry_date
 from stock_agents.sentiment.models import MarketContext
 from stock_agents.sentiment.news import NoNews
 from stock_agents.sentiment.stock_agent import DEFAULT_WEIGHTS
@@ -52,6 +57,41 @@ def trading_days(archive: BhavcopyArchive, start: date, end: date):
         d += timedelta(days=1)
 
 
+def settle_day(journal: PaperJournal, quotes: dict, spots: dict[str, float], d: date,
+               open_time: str, close_time: str) -> list[str]:
+    events = []
+    tp_pct, sl_pct = journal.take_profit_pct, journal.stop_loss_pct
+    for sym, pos in list(journal.open.items()):
+        q = quotes.get((sym, pos.strike, pos.expiry, pos.side))
+        exp = _expiry_date(pos.expiry)
+        stop = round(pos.entry_price * (1 - sl_pct / 100), 2)
+        target = round(pos.entry_price * (1 + tp_pct / 100), 2)
+        entered_today = pos.entry_time[:10] == d.isoformat()
+        if q:
+            o, h, lo, c = q
+            if not entered_today and o <= stop:
+                events.append(journal.close(sym, o, open_time, f"stop-loss {sl_pct:g}% (gapped, filled at open)"))
+            elif not entered_today and o >= target:
+                events.append(journal.close(sym, o, open_time, f"take-profit {tp_pct:g}% (gapped, filled at open)"))
+            elif lo <= stop:
+                events.append(journal.close(sym, stop, close_time, f"stop-loss {sl_pct:g}% hit intraday"))
+            elif h >= target:
+                events.append(journal.close(sym, target, close_time, f"take-profit {tp_pct:g}% hit intraday"))
+            elif exp and d >= exp:
+                events.append(journal.close(sym, c, close_time, "expiry, closing premium"))
+            else:
+                pos.last_price, pos.last_marked = c, close_time
+                events.append(f"MARK  {pos.contract} {pos.entry_price:g}->{c:g} "
+                              f"({(c - pos.entry_price) / pos.entry_price * 100:+.1f}%)")
+        elif exp and d >= exp and sym in spots:
+            s_ = spots[sym]
+            intrinsic = round(max(0.0, s_ - pos.strike) if pos.side == "CALL" else max(0.0, pos.strike - s_), 2)
+            events.append(journal.close(sym, intrinsic, close_time, f"expired (spot {s_:g}), intrinsic value"))
+        else:
+            events.append(f"NOQUOTE {pos.contract}: did not trade today, kept open")
+    return events
+
+
 def run_backtest(
     archive: BhavcopyArchive,
     start: date,
@@ -62,6 +102,7 @@ def run_backtest(
     take_profit: float = 30.0,
     stop_loss: float = 20.0,
     verbose: bool = False,
+    min_days_to_expiry: int = 7,
 ) -> tuple[PaperJournal, list[str]]:
     jdir = Path(journal_dir)
     jdir.mkdir(parents=True, exist_ok=True)
@@ -76,7 +117,9 @@ def run_backtest(
         days.append(d)
         open_time = datetime.combine(d, time(9, 15), IST).isoformat(timespec="minutes")
         close_time = datetime.combine(d, time(15, 30), IST).isoformat(timespec="minutes")
-        chains = parse_option_bhavcopy(text, d)
+        chains = parse_option_bhavcopy(text, d, min_days_to_expiry)
+        quotes = parse_option_quotes(text)
+        spots = underlying_closes(text)
         source = BhavcopyDaySource(chains)
         market = None
         idx = archive.indices(d)
@@ -90,28 +133,25 @@ def run_backtest(
 
         # 1. Fill yesterday's orders at today's opening premium.
         events: list[str] = []
-        if pending:
-            opens = parse_open_premiums(text)
-            for o in pending:
-                px = opens.get((o["symbol"], o["strike"], o["expiry"], o["side"]))
-                if o["kind"] == "close":
-                    if o["symbol"] in journal.open and px:
-                        events.append(journal.close(o["symbol"], px, open_time, o["reason"] + ", filled at open"))
-                    elif o["symbol"] in journal.open:
-                        events.append(f"UNFILLED close {o['symbol']}: contract did not trade at the open")
-                elif o["symbol"] not in journal.open:
-                    if px:
-                        ch = chains.get(o["symbol"])
-                        events.append(journal.open_trade(o["decision"], o["strike"], o["expiry"], px,
-                                                         ch.underlying_price if ch else 0.0, open_time)
-                                      + " [filled at open]")
-                    else:
-                        events.append(f"UNFILLED {o['decision'].action.value} {o['symbol']} {o['strike']:g}: "
-                                      "contract did not trade at the open")
-            pending = []
+        for o in pending:
+            q = quotes.get((o["symbol"], o["strike"], o["expiry"], o["side"]))
+            px = q[0] if q else None
+            if o["kind"] == "close":
+                if o["symbol"] in journal.open and px:
+                    events.append(journal.close(o["symbol"], px, open_time, o["reason"] + ", filled at open"))
+                elif o["symbol"] in journal.open:
+                    events.append(f"UNFILLED close {o['symbol']}: contract did not trade today")
+            elif o["symbol"] not in journal.open:
+                if px:
+                    events.append(journal.open_trade(o["decision"], o["strike"], o["expiry"], px,
+                                                     spots.get(o["symbol"], 0.0), open_time) + " [filled at open]")
+                else:
+                    events.append(f"UNFILLED {o['decision'].action.value} {o['symbol']} {o['strike']:g}: "
+                                  "contract did not trade today")
+        pending = []
 
-        # 2. Targets, stops and expiry at today's close.
-        events += journal.update([], chains, now=close_time, today=d)
+        # 2. Targets and stops on today's high/low, expiry at today's close, else mark at the close.
+        events += settle_day(journal, quotes, spots, d, open_time, close_time)
 
         # 3. End-of-day review: what worked / went wrong in trades closed today, and the
         #    weights after applying today's steps. Tonight's decisions use these weights.
@@ -151,6 +191,8 @@ def run_backtest(
             if not (journal.wants_entry(dec, picked) or dec.symbol in flipping):
                 continue
             pick = journal.entry_contract(dec, team.chains.get(dec.symbol))
+            if not pick:
+                log.append(f"  SKIP  {dec.symbol} {dec.action.value}: no option >= Rs 2 with {min_days_to_expiry}+ days left")
             if pick:
                 strike, expiry, _ = pick
                 side = "CALL" if dec.action.name == "BUY_CALL" else "PUT"

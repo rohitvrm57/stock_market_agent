@@ -138,6 +138,7 @@ def main(argv: list[str] | None = None) -> int:
     bt.add_argument("--cache-dir", default="snapshots/bhavcopy", help="Where downloaded bhavcopy files are kept")
     bt.add_argument("--take-profit", type=float, default=30.0)
     bt.add_argument("--stop-loss", type=float, default=20.0)
+    bt.add_argument("--min-days-to-expiry", type=int, default=7, help="Roll new trades to next month inside this")
     bt.add_argument("-v", "--verbose", action="store_true")
 
     args = p.parse_args(argv)
@@ -152,7 +153,7 @@ def main(argv: list[str] | None = None) -> int:
         start = date.fromisoformat(args.start) if args.start else end - timedelta(days=7)
         journal, log = run_backtest(
             BhavcopyArchive(args.cache_dir), start, end, args.journal_dir, args.top, tuple(args.rank),
-            args.take_profit, args.stop_loss, args.verbose,
+            args.take_profit, args.stop_loss, args.verbose, args.min_days_to_expiry,
         )
         print("\n".join(log))
         print("\n" + journal.report())

@@ -16,8 +16,11 @@ every LOSS where it was part of the call moves it one step down. Three wins is
 three steps up. ``learned_weights`` applies those steps, so later decisions
 lean on what worked and away from what kept failing.
 
-GUESS: one step = 10% of the input's starting weight; the weight stays between
-0.25x and 3x of its starting value so no input is switched off or takes over.
+Only the most recent ``WINDOW`` closed trades count (Rohit chose this after a
+3-month backtest where 10% steps over all trades pinned every weight to the
+floor within a week), so weights keep adjusting and can recover.
+One step = 3% of the input's starting weight; the weight stays between 0.25x
+and 3x of its starting value so no input is switched off or takes over.
 """
 
 from __future__ import annotations
@@ -30,8 +33,10 @@ from pathlib import Path
 from stock_agents.data.models import OptionChain
 from stock_agents.sentiment.models import Action, Decision
 
+MIN_PREMIUM = 2.0  # GUESS: skip options cheaper than Rs 2; their % moves are noise
 MIN_SIGNAL = 0.1  # component scores closer to 0 than this count as "no opinion"
-STEP = 0.10        # GUESS: one step = 10% of the input's starting weight
+STEP = 0.03        # one step = 3% of the input's starting weight (Rohit, 2026-12-13)
+WINDOW = 30        # only the last 30 closed trades count towards the steps
 FLOOR, CEILING = 0.25, 3.0  # GUESS: weight stays within 0.25x..3x of its start
 
 
@@ -109,11 +114,13 @@ class PaperJournal:
         take_profit_pct: float = 30.0,  # GUESS: on option premium
         stop_loss_pct: float = 20.0,    # GUESS: on option premium
         step: float = STEP,
+        window: int = WINDOW,
     ):
         self.path = Path(path)
         self.take_profit_pct = take_profit_pct
         self.stop_loss_pct = stop_loss_pct
         self.step = step
+        self.window = window
         self.open: dict[str, Position] = {}
         self.closed: list[ClosedTrade] = []
         if self.path.exists():
@@ -141,7 +148,7 @@ class PaperJournal:
             today = today or datetime.now(timezone.utc).date()
             if exp and today >= exp:  # contract gone from the chain on/after expiry: settle at intrinsic
                 s = chain.underlying_price
-                intrinsic = max(0.0, s - pos.strike) if pos.side == "CALL" else max(0.0, pos.strike - s)
+                intrinsic = round(max(0.0, s - pos.strike) if pos.side == "CALL" else max(0.0, pos.strike - s), 2)
                 return intrinsic, f"expired (spot {s:g})"
         return None, ""
 
@@ -206,14 +213,16 @@ class PaperJournal:
         return out
 
     @staticmethod
-    def entry_contract(d: Decision, chain: OptionChain | None) -> tuple[float, str, float] | None:
-        """At-the-money strike of the nearest expiry with a traded premium: (strike, expiry, premium)."""
+    def entry_contract(d: Decision, chain: OptionChain | None,
+                       min_premium: float = MIN_PREMIUM) -> tuple[float, str, float] | None:
+        """At-the-money strike of the nearest expiry in the chain, premium at least ``min_premium``:
+        (strike, expiry, premium)."""
         if not chain or not chain.strikes or d.action is Action.HOLD:
             return None
         side_call = d.action is Action.BUY_CALL
         expiry = min({st.expiry for st in chain.strikes}, key=lambda e: _expiry_date(e) or datetime.max.date())
         cands = [st for st in chain.strikes if st.expiry == expiry
-                 and (st.call if side_call else st.put).last_price > 0]
+                 and (st.call if side_call else st.put).last_price >= min_premium]
         if not cands:
             return None
         st = min(cands, key=lambda x: abs(x.strike - chain.underlying_price))
@@ -263,7 +272,7 @@ class PaperJournal:
     def input_stats(self) -> dict[str, dict[str, float]]:
         """Per input: wins and losses of the trades it was part of, and its net steps."""
         stats: dict[str, dict[str, float]] = {}
-        for t in self.closed:
+        for t in self.closed[-self.window:]:
             direction = _direction(t.side)
             for c in t.entry_components:
                 if abs(c["score"]) < MIN_SIGNAL or c["score"] * direction <= 0:
@@ -329,7 +338,8 @@ class PaperJournal:
             "",
             f"Updated {_now()} UTC. Paper option buys only (ATM, nearest expiry); no real orders are placed.",
             f"Rule: +1 step per winning trade a signal was part of, -1 per losing one. "
-            f"1 step = {self.step:.0%} of the starting weight, kept within {FLOOR:g}x..{CEILING:g}x.",
+            f"Counts the last {self.window} closed trades; 1 step = {self.step:.0%} of the starting weight, "
+            f"kept within {FLOOR:g}x..{CEILING:g}x.",
             "",
             "## Signal weights",
             "",

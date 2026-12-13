@@ -107,6 +107,10 @@ the paper trades and the weight steps, one day at a time:
 
 - Days load in order; the agents decide on day D's close using only day D's data
   and weights learned from trades already closed.
+- **Daily review:** at each day's close the backtest reviews the trades closed that
+  day (what worked / what went wrong), applies the weight steps, and logs the new
+  weights; that evening's decisions use them. `weights_history.csv` and the
+  "Weights over time" table show the weights after every day.
 - Orders decided on day D are filled at day D+1's **opening** premium (entries and
   "agent flipped" exits), since end-of-day data is only out after the close.
 - Targets, stops and expiry are checked on each day's closing premium (intraday

@@ -71,6 +71,7 @@ def run_backtest(
 
     days: list[date] = []
     pending: list[dict] = []  # orders decided on the previous day, filled at today's open
+    history: list[dict] = []  # weights after each day's review
     for d, text in trading_days(archive, start, end):
         days.append(d)
         open_time = datetime.combine(d, time(9, 15), IST).isoformat(timespec="minutes")
@@ -112,7 +113,19 @@ def run_backtest(
         # 2. Targets, stops and expiry at today's close.
         events += journal.update([], chains, now=close_time, today=d)
 
-        # 3. Decide on today's close; orders go to tomorrow's open.
+        # 3. End-of-day review: what worked / went wrong in trades closed today, and the
+        #    weights after applying today's steps. Tonight's decisions use these weights.
+        closed_today = [t for t in journal.closed if t.exit_time[:10] == d.isoformat()]
+        weights = journal.learned_weights(dict(DEFAULT_WEIGHTS))
+        review = [f"  REVIEW {t.lesson}" for t in closed_today] or ["  REVIEW no trades closed today"]
+        prev = history[-1]["weights"] if history else dict(DEFAULT_WEIGHTS)
+        moved = [f"{k} {prev[k]:g}->{v:g}" for k, v in weights.items() if v != prev.get(k)]
+        review.append("  WEIGHTS for the next decisions: " + ", ".join(f"{k} {v:g}" for k, v in weights.items())
+                      + (f"  (changed: {'; '.join(moved)})" if moved else "  (unchanged)"))
+        history.append({"date": d.isoformat(), "weights": weights, "closed": len(closed_today),
+                        "wins": sum(t.outcome == "WIN" for t in closed_today)})
+
+        # 4. Decide on today's close with the reviewed weights; orders go to tomorrow's open.
         picker = get_agent("options-activity", top=top, rankings=rankings)
         picks = picker.run(source)
         chosen = list(dict.fromkeys(r.symbol for rows in picks.rankings.values() for r in rows))
@@ -125,6 +138,7 @@ def run_backtest(
             top_reasons = "; ".join(c.reason for c in sorted(dec.components, key=lambda c: -abs(c.score * c.weight))[:2])
             log.append(f"  {dec.symbol:<12} {dec.action.value:<8} {dec.score:+.2f}  {top_reasons}")
         log += [f"  {e}" for e in events]
+        log += review
 
         flipping = set()
         for pos, dec in journal.flips(team.decisions):
@@ -158,6 +172,15 @@ def run_backtest(
     md = journal.to_markdown(dict(DEFAULT_WEIGHTS))
     md = md.replace("# Sentiment agents: paper options journal",
                     f"# Backtest {days[0]} to {days[-1]} ({len(days)} trading days)", 1)
+    names = list(DEFAULT_WEIGHTS)
+    md += "\n## Weights over time (after each day's review)\n\n"
+    md += "| Date | Closed | Wins | " + " | ".join(names) + " |\n|---|---:|---:|" + "---:|" * len(names) + "\n"
+    md += "".join(f"| {h['date']} | {h['closed']} | {h['wins']} | " + " | ".join(f"{h['weights'][n]:g}" for n in names)
+                  + " |\n" for h in history)
+    (jdir / "weights_history.csv").write_text(
+        "date,closed,wins," + ",".join(names) + "\n"
+        + "".join(f"{h['date']},{h['closed']},{h['wins']}," + ",".join(f"{h['weights'][n]:g}" for n in names) + "\n"
+                  for h in history))
     md += "\n## Day by day\n\n```" + "\n".join(log) + "\n```\n"
     md += ("\nNo lookahead: each day's decisions used only that day's close and earlier trades,"
            " and were filled at the next day's opening premium.\n"

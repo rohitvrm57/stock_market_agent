@@ -139,7 +139,7 @@ class PaperJournal:
                         return leg.last_price, ""
             exp = _expiry_date(pos.expiry)
             today = today or datetime.now(timezone.utc).date()
-            if exp and today > exp:
+            if exp and today >= exp:  # contract gone from the chain on/after expiry: settle at intrinsic
                 s = chain.underlying_price
                 intrinsic = max(0.0, s - pos.strike) if pos.side == "CALL" else max(0.0, pos.strike - s)
                 return intrinsic, f"expired (spot {s:g})"
@@ -333,12 +333,14 @@ class PaperJournal:
             "",
             "## Signal weights",
             "",
-            "| Signal | Start weight | Wins | Losses | Steps | Current weight |",
-            "|---|---:|---:|---:|---:|---:|",
+            "| Signal | Start weight | Wins | Losses | Win rate | Steps | Current weight |",
+            "|---|---:|---:|---:|---:|---:|---:|",
         ]
         for name, w in base.items():
             st = stats.get(name, {"wins": 0, "losses": 0, "steps": 0})
-            lines.append(f"| {name} | {w:g} | {st['wins']:.0f} | {st['losses']:.0f} | "
+            n = st["wins"] + st["losses"]
+            rate = f"{st['wins'] / n:.0%}" if n else "-"
+            lines.append(f"| {name} | {w:g} | {st['wins']:.0f} | {st['losses']:.0f} | {rate} | "
                          f"{st['steps']:+.0f} | {weights[name]:g} |")
         wins = sum(1 for t in self.closed if t.outcome == "WIN")
         lines += ["", "## Results", ""]

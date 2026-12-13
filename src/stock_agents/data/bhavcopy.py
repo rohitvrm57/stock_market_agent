@@ -65,7 +65,7 @@ def _date(s: str) -> date | None:
 
 
 def parse_option_bhavcopy(text: str, trade_date: date) -> dict[str, OptionChain]:
-    """Nearest-expiry (on or after ``trade_date``) option chain per stock."""
+    """Nearest-expiry (strictly after ``trade_date``) option chain per stock."""
     reader = csv.DictReader(io.StringIO(text))
     reader.fieldnames = [f.strip() for f in reader.fieldnames or []]
     by_sym: dict[str, list[dict]] = defaultdict(list)
@@ -79,7 +79,7 @@ def parse_option_bhavcopy(text: str, trade_date: date) -> dict[str, OptionChain]
         for r in rows:
             e = _s(r, "XpryDt", "EXPIRY_DT")
             d = _date(e)
-            if d and d >= trade_date:
+            if d and d > trade_date:  # on expiry day, already use the next expiry for new trades
                 expiries[e] = d
         if not expiries:
             continue

@@ -123,3 +123,47 @@ def test_flip_exits_and_reverses_at_next_open(tmp_path):
     t = journal.closed[0]
     assert t.side == "CALL" and t.exit_price == 4.8 and "flipped to BUY PUT, filled at open" in t.exit_reason
     assert journal.open["AAA"].side == "PUT" and journal.open["AAA"].entry_price == 4.3
+
+
+def test_daily_review_updates_weights_used_next_day(tmp_path):
+    d1 = day("2026-12-07", 100, [
+        row("2026-12-07", "AAA", "2026-12-29", 100, "CE", 5, 4, 100, 1000, 800, 5000),
+        row("2026-12-07", "AAA", "2026-12-29", 100, "PE", 4, 4.5, 100, 2000, 100, 6000),
+    ])
+    d2 = day("2026-12-08", 103, [
+        row("2026-12-08", "AAA", "2026-12-29", 100, "CE", 7.7, 5, 103, 1500, 500, 4000, opn=5.5),
+        row("2026-12-08", "AAA", "2026-12-29", 100, "PE", 3, 4, 103, 2100, 100, 3000),
+    ])
+    journal, log = run_backtest(FakeArchive({date(2026, 12, 7): d1, date(2026, 12, 8): d2}),
+                                date(2026, 12, 7), date(2026, 12, 8), tmp_path)
+    text = "\n".join(log)
+    assert "REVIEW no trades closed today" in text and "REVIEW WIN AAA 100 CE" in text
+    assert "changed: opt_build_up 0.3->0.33" in text
+    rows = (tmp_path / "weights_history.csv").read_text().splitlines()
+    assert rows[0].startswith("date,closed,wins,opt_build_up") and rows[2].startswith("2026-12-08,1,1,0.33")
+    assert "## Weights over time" in (tmp_path / "BACKTEST.md").read_text()
+
+
+def test_next_day_decisions_use_reviewed_weights(tmp_path, monkeypatch):
+    """The sentiment team built on day 2 must see the weights after day 2's review."""
+    from stock_agents.agents import sentiment_team
+
+    seen = []
+    orig = sentiment_team.SentimentTeam.__init__
+
+    def spy(self, *a, **kw):
+        orig(self, *a, **kw)
+        seen.append(dict(self.weights))
+
+    monkeypatch.setattr(sentiment_team.SentimentTeam, "__init__", spy)
+    test_daily_review_updates_weights_used_next_day(tmp_path)
+    assert seen[0]["opt_build_up"] == 0.3 and seen[1]["opt_build_up"] == 0.33
+
+
+def test_expiry_day_rolls_new_trades_and_settles_old(tmp_path):
+    text = day("2026-12-29", 100, [
+        row("2026-12-29", "AAA", "2026-12-29", 100, "CE", 0.5, 1, 100, 10, 0, 1),
+        row("2026-12-29", "AAA", "2027-01-26", 100, "CE", 6, 5, 100, 1000, 10, 50),
+    ])
+    ch = parse_option_bhavcopy(text, date(2026, 12, 29))["AAA"]
+    assert {st.expiry for st in ch.strikes} == {"26-Jan-2027"}

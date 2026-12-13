@@ -63,10 +63,18 @@ class Position:
     entry_time: str
     entry_score: float
     entry_components: list[dict]
+    last_price: float | None = None  # latest marked premium
+    last_marked: str | None = None
 
     @property
     def direction(self) -> int:
         return _direction(self.side)
+
+    @property
+    def pnl_pct(self) -> float | None:
+        if self.last_price is None:
+            return None
+        return (self.last_price - self.entry_price) / self.entry_price * 100
 
     @property
     def contract(self) -> str:
@@ -153,6 +161,7 @@ class PaperJournal:
             price, expired = self.mark(pos, chains.get(sym), today)
             if price is None:
                 continue
+            pos.last_price, pos.last_marked = price, now
             move = (price - pos.entry_price) / pos.entry_price * 100
             d = by_symbol.get(sym)
             if expired:
@@ -164,6 +173,8 @@ class PaperJournal:
             elif d and ((pos.side == "CALL" and d.action is Action.BUY_PUT) or
                         (pos.side == "PUT" and d.action is Action.BUY_CALL)):
                 events.append(self._close(pos, price, now, f"agent flipped to {d.action.value}"))
+            else:
+                events.append(f"MARK  {pos.contract} {pos.entry_price:g}->{price:g} ({move:+.1f}%)")
 
         for d in decisions:
             chain = chains.get(d.symbol)
@@ -272,7 +283,9 @@ class PaperJournal:
             lines += [f"  {t.exit_time[:10]} {t.lesson}" for t in self.closed[-10:]]
         if self.open:
             lines.append("\nOpen paper positions:")
-            lines += [f"  {p.contract} bought @ {p.entry_price:g} since {p.entry_time[:10]}" for p in self.open.values()]
+            lines += [f"  {p.contract} bought @ {p.entry_price:g} since {p.entry_time[:10]}"
+                      + (f", now {p.last_price:g} ({p.pnl_pct:+.1f}%)" if p.last_price is not None else "")
+                      for p in self.open.values()]
         return "\n".join(lines)
 
     def to_markdown(self, base: dict[str, float], run_events: list[str] | None = None) -> str:
@@ -310,9 +323,11 @@ class PaperJournal:
             lines += [f"- {t.exit_time[:10]}: {t.lesson}" for t in reversed(self.closed[-30:])]
         lines += ["", "## Open paper positions", ""]
         if self.open:
-            lines += ["| Stock | Option | Strike | Expiry | Premium paid | Since | Entry score |",
-                      "|---|---|---:|---|---:|---|---:|"]
+            lines += ["| Stock | Option | Strike | Expiry | Premium paid | Now | P&L | Since | Entry score |",
+                      "|---|---|---:|---|---:|---:|---:|---|---:|"]
             lines += [f"| {p.symbol} | {p.side} | {p.strike:g} | {p.expiry} | {p.entry_price:g} | "
+                      f"{'' if p.last_price is None else f'{p.last_price:g}'} | "
+                      f"{'' if p.pnl_pct is None else f'{p.pnl_pct:+.1f}%'} | "
                       f"{p.entry_time[:10]} | {p.entry_score:+.2f} |" for p in self.open.values()]
         else:
             lines.append("None.")

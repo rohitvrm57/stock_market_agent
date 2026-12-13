@@ -82,7 +82,7 @@ class GoogleNewsRSS:
     def headlines(self, symbol: str) -> list[NewsItem]:
         import requests
 
-        q = quote_plus(f"{symbol} share NSE when:2d")
+        q = quote_plus(f"{symbol} stock when:7d")  # GUESS: wider than 2 days; "NSE" term returned little
         resp = requests.get(self.URL.format(q=q), timeout=self.timeout,
                             headers={"User-Agent": "Mozilla/5.0"})
         resp.raise_for_status()

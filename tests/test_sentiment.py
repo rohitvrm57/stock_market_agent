@@ -197,3 +197,17 @@ def test_cli_daily_writes_journal(tmp_path, capsys):
     assert "## Signal weights" in md and "| TATASTEEL | PUT |" in md
     assert main(["journal", "--journal-dir", str(tmp_path)]) == 0
     assert "Open paper positions" in capsys.readouterr().out
+
+
+def test_open_trade_is_marked_with_pnl(tmp_path):
+    j = PaperJournal(tmp_path / "j.json")
+    j.update([decision("M", Action.BUY_CALL, news=0.9)], {"M": chain("M", 100, 10, 10)})
+    events = j.update([], {"M": chain("M", 101, 11, 9)})
+    assert events == ["MARK  M 100 CE 29-Dec-2026 10->11 (+10.0%)"]
+    assert "| 11 | +10.0% |" in j.to_markdown({"news": 0.2})
+
+
+def test_market_reason_shows_vix():
+    from stock_agents.sentiment.signals import market_trend
+
+    assert "VIX 14.85" in market_trend(MarketContext(0.79, 14.85), 1).reason

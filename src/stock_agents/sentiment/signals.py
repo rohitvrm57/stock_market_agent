@@ -113,7 +113,9 @@ def market_trend(ctx: MarketContext | None, weight: float) -> SignalComponent | 
         return None
     score = math.tanh(ctx.index_pct_change / 1.0)
     reason = f"NIFTY {ctx.index_pct_change:+.2f}%"
-    if ctx.india_vix is not None and ctx.india_vix > 20:
-        score *= 0.5
-        reason += f", VIX {ctx.india_vix:.1f} (high, read damped)"
+    if ctx.india_vix is not None:
+        reason += f", VIX {ctx.india_vix:.2f}"
+        if ctx.india_vix > 20:
+            score *= 0.5
+            reason += " (high, read damped)"
     return SignalComponent("market", score, weight, reason)

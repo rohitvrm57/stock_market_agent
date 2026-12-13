@@ -58,7 +58,9 @@ def trading_days(archive: BhavcopyArchive, start: date, end: date):
 
 
 def settle_day(journal: PaperJournal, quotes: dict, spots: dict[str, float], d: date,
-               open_time: str, close_time: str) -> list[str]:
+               open_time: str, close_time: str, days_held: dict[str, int] | None = None,
+               max_hold_days: int | None = None) -> list[str]:
+    """``days_held``: trading days each open trade has been held, counting today as day 1."""
     events = []
     tp_pct, sl_pct = journal.take_profit_pct, journal.stop_loss_pct
     for sym, pos in list(journal.open.items()):
@@ -79,6 +81,8 @@ def settle_day(journal: PaperJournal, quotes: dict, spots: dict[str, float], d: 
                 events.append(journal.close(sym, target, close_time, f"take-profit {tp_pct:g}% hit intraday"))
             elif exp and d >= exp:
                 events.append(journal.close(sym, c, close_time, "expiry, closing premium"))
+            elif max_hold_days and days_held and days_held.get(sym, 0) >= max_hold_days:
+                events.append(journal.close(sym, c, close_time, f"time exit after {max_hold_days} days"))
             else:
                 pos.last_price, pos.last_marked = c, close_time
                 events.append(f"MARK  {pos.contract} {pos.entry_price:g}->{c:g} "
@@ -103,6 +107,8 @@ def run_backtest(
     stop_loss: float = 20.0,
     verbose: bool = False,
     min_days_to_expiry: int = 7,
+    max_hold_days: int | None = None,
+    invert: frozenset[str] = frozenset(),
 ) -> tuple[PaperJournal, list[str]]:
     jdir = Path(journal_dir)
     jdir.mkdir(parents=True, exist_ok=True)
@@ -151,7 +157,9 @@ def run_backtest(
         pending = []
 
         # 2. Targets and stops on today's high/low, expiry at today's close, else mark at the close.
-        events += settle_day(journal, quotes, spots, d, open_time, close_time)
+        held = {sym: sum(1 for x in days if x >= date.fromisoformat(p.entry_time[:10]))
+                for sym, p in journal.open.items()}
+        events += settle_day(journal, quotes, spots, d, open_time, close_time, held, max_hold_days)
 
         # 3. End-of-day review: what worked / went wrong in trades closed today, and the
         #    weights after applying today's steps. Tonight's decisions use these weights.
@@ -171,7 +179,7 @@ def run_backtest(
         chosen = list(dict.fromkeys(r.symbol for rows in picks.rankings.values() for r in rows))
         picked = set(chosen)
         chosen += [s for s in journal.open if s not in picked]
-        team = get_agent("sentiment", news=NoNews(), market=market, journal=journal)
+        team = get_agent("sentiment", news=NoNews(), market=market, journal=journal, invert=invert)
         team.run(source, chosen)
         log[-1] += f"  picks: {', '.join(sorted(picked)) or 'none'}"
         for dec in team.decisions:

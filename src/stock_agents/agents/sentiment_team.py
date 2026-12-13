@@ -30,7 +30,9 @@ class SentimentTeam(Agent):
         weights: dict[str, float] | None = None,
         journal: PaperJournal | None = None,
         verbose: bool = False,
+        invert: frozenset[str] = frozenset(),
     ):
+        self.invert = frozenset(invert)
         self.news = news or NoNews()
         self.market = market
         self.journal = journal
@@ -42,7 +44,7 @@ class SentimentTeam(Agent):
         self.chains: dict[str, OptionChain] = {}  # used by the journal to price option trades
 
     def make_agent(self, symbol: str) -> StockSentimentAgent:
-        return StockSentimentAgent(symbol, weights=dict(self.weights))
+        return StockSentimentAgent(symbol, weights=dict(self.weights), invert=self.invert)
 
     def run(self, source: MarketDataSource, symbols: list[str] | None = None) -> AgentResult:
         symbols = symbols or source.fo_symbols()

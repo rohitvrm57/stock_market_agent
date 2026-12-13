@@ -30,6 +30,7 @@ class StockSentimentAgent:
     call_threshold: float = 0.25
     put_threshold: float = -0.25
     min_coverage: float = 0.4  # HOLD when less than this share of the weight had data
+    invert: frozenset[str] = frozenset()  # experiment: read these signals the opposite way
 
     def decide(
         self,
@@ -46,6 +47,10 @@ class StockSentimentAgent:
             signals.market_trend(market, w.get("market", 0)),
         ]
         comps = [c for c in candidates if c is not None and c.weight > 0]
+        for c in comps:
+            if c.name in self.invert:
+                c.score = -c.score
+                c.reason += " [read inverted]"
         total_weight = sum(v for v in w.values() if v > 0)
         used = sum(c.weight for c in comps)
         score = sum(c.score * c.weight for c in comps) / used if used else 0.0

@@ -223,3 +223,28 @@ def test_weights_recover_with_recent_window(tmp_path):
     for i in range(30, 60):
         trade(i, True)  # the old losses roll out of the 30-trade window
     assert j.learned_weights({"news": 0.2})["news"] == round(0.2 * 1.9, 4)
+
+
+def test_invert_flips_options_signals():
+    from stock_agents.data.models import OptionChain, OptionLeg, OptionStrike, StockSnapshot
+    from stock_agents.sentiment import Action, StockSentimentAgent
+
+    s = StockSnapshot("T", OptionChain("T", 100, "t", [OptionStrike(
+        100, "29-Dec-2026", OptionLeg(1000, 500, 0, 10, -1), OptionLeg(600, 100, 0, 10, 1))]))
+    assert StockSentimentAgent("T").decide(s).action is Action.BUY_PUT
+    inv = StockSentimentAgent("T", invert=frozenset({"opt_build_up", "oi_flow", "pcr"})).decide(s)
+    assert inv.action is Action.BUY_CALL and "[read inverted]" in inv.components[0].reason
+
+
+def test_max_hold_days_time_exit(tmp_path):
+    from stock_agents.sentiment.backtest import settle_day
+    from stock_agents.sentiment.journal import PaperJournal
+    from stock_agents.sentiment.models import Action, Decision
+
+    j = PaperJournal(tmp_path / "j.json")
+    j.open_trade(Decision("A", Action.BUY_CALL, 0.5, 1.0, []), 100, "29-Dec-2026", 10, 100, "2026-12-07T09:15")
+    q = {("A", 100, "29-Dec-2026", "CALL"): (10, 11, 9, 10.5)}
+    settle_day(j, q, {}, date(2026, 12, 8), "o", "c", {"A": 2}, max_hold_days=3)
+    assert "A" in j.open
+    settle_day(j, q, {}, date(2026, 12, 9), "o", "c", {"A": 3}, max_hold_days=3)
+    assert j.closed[0].exit_reason == "time exit after 3 days" and j.closed[0].exit_price == 10.5

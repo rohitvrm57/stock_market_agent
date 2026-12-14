@@ -6,4 +6,6 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -f .venv/bin/activate ] && source .venv/bin/activate
 mkdir -p journal/logs
-stock-agents daily -v "$@" 2>&1 | tee "journal/logs/$(date +%F).log"
+suffix=""
+[[ " $* " == *" spread "* ]] && suffix="-spread"
+stock-agents daily -v "$@" 2>&1 | tee "journal/logs/$(date +%F)${suffix}.log"

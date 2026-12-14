@@ -114,6 +114,15 @@ fetch NSE data). Example, every weekday at 3:00 PM IST:
 0 15 * * 1-5  /path/to/stock_market_agent/scripts/daily.sh
 ```
 
+## Live paper spreads (`stock-agents daily --strategy spread`)
+
+`stock-agents daily --strategy spread --journal-dir journal_spread` runs the setup
+that did best in the backtest: sell a credit spread (bull put for a bullish call,
+bear call for a bearish one) only when |score| >= 0.5, 4 strikes wide, at the
+chain's last prices, held to expiry with a stop at 2x the credit. Lot sizes come
+from the latest F&O bhavcopy; costs are the guessed NSE charges. It keeps its own
+journal, so it can run side by side with the option-buying journal.
+
 ## Intraday exits (`stock-agents monitor`)
 
 The 4 PM `daily` run decides and opens paper trades. `monitor` runs during market

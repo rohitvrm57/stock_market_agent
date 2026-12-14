@@ -138,6 +138,12 @@ def main(argv: list[str] | None = None) -> int:
     dl.add_argument("--take-profit", type=float, default=60.0, help="Close a paper option trade at this %% premium gain")
     dl.add_argument("--stop-loss", type=float, default=40.0, help="Close a paper option trade at this %% premium loss")
     dl.add_argument("--max-hold-days", type=int, default=3, help="Close a paper trade after N trading days")
+    dl.add_argument("--strategy", choices=("buy", "spread"), default="buy",
+                    help="buy: buy the ATM option; spread: sell a credit spread, held to expiry "
+                         "(use its own --journal-dir, e.g. journal_spread)")
+    dl.add_argument("--min-entry-score", type=float, default=0.5, help="spread: only trade when |score| >= this")
+    dl.add_argument("--spread-width", type=int, default=4, help="spread: strikes between sold and bought leg")
+    dl.add_argument("--spread-sl", type=float, default=100.0, help="spread: stop at (1 + this%%) x the credit")
     add_source_args(dl)
     add_sentiment_args(dl)
 
@@ -240,7 +246,25 @@ def main(argv: list[str] | None = None) -> int:
         chosen += [s for s in journal.open if s not in picked]
         team = make_sentiment_team(args, journal, source)
         result = team.run(source, chosen)
-        events = journal.update(team.decisions, team.chains, entry_symbols=picked)
+        if args.strategy == "spread":
+            from datetime import date, datetime, timedelta, timezone
+
+            from stock_agents.data.bhavcopy import BhavcopyArchive, lot_sizes
+            from stock_agents.sentiment.live_spreads import update_spreads
+
+            lots: dict[str, int] = {}
+            arch, d = BhavcopyArchive(args.cache_dir), date.today()
+            for _ in range(7):  # lot sizes from the latest published F&O bhavcopy
+                d -= timedelta(days=1)
+                text = arch.fo(d) if d.weekday() < 5 else None
+                if text:
+                    lots = lot_sizes(text)
+                    break
+            now = datetime.now(timezone(timedelta(hours=5, minutes=30))).isoformat(timespec="minutes")
+            events = update_spreads(journal, team.decisions, team.chains, lots, now, date.today(), picked,
+                                    args.spread_width, args.min_entry_score, args.spread_sl)
+        else:
+            events = journal.update(team.decisions, team.chains, entry_symbols=picked)
         journal.save()
         (jdir / "JOURNAL.md").write_text(journal.to_markdown(dict(DEFAULT_WEIGHTS), events))
         print_result(picks)

@@ -155,7 +155,7 @@ def main(argv: list[str] | None = None) -> int:
     bt.add_argument("--stop-loss", type=float, default=40.0)
     bt.add_argument("--min-days-to-expiry", type=int, default=7, help="Roll new trades to next month inside this")
     bt.add_argument("--max-hold-days", type=int, default=3, help="Close at the close after N trading days (0 = off)")
-    sig_names = ["opt_build_up", "oi_flow", "pcr", "trend", "iv_skew", "market"]
+    sig_names = ["levels", "opt_build_up", "oi_flow", "pcr", "trend", "iv_skew", "market"]
     bt.add_argument("--invert", nargs="+", default=[], choices=sig_names,
                     help="Experiment: read these signals the opposite way")
     bt.add_argument("--disable", nargs="+", default=[], choices=sig_names + ["news"],

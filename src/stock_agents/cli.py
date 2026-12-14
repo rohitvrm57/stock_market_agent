@@ -141,6 +141,16 @@ def main(argv: list[str] | None = None) -> int:
     add_source_args(dl)
     add_sentiment_args(dl)
 
+    mo = sub.add_parser("monitor", help="Intraday: check open paper trades for target/stop during market hours")
+    mo.add_argument("--journal-dir", default="journal")
+    mo.add_argument("--take-profit", type=float, default=60.0)
+    mo.add_argument("--stop-loss", type=float, default=40.0)
+    mo.add_argument("--interval", type=float, default=5.0, help="Minutes between checks")
+    mo.add_argument("--open", default="09:15", help="Market open, IST HH:MM")
+    mo.add_argument("--close", default="15:30", help="Market close, IST HH:MM")
+    mo.add_argument("--once", action="store_true", help="Check once now and exit")
+    add_source_args(mo)
+
     jr = sub.add_parser("journal", help="Show signal weights, lessons and open paper trades")
     jr.add_argument("--journal-dir", default="journal")
 
@@ -206,6 +216,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     source = make_source(args)
+
+    if args.agent == "monitor":
+        from stock_agents.sentiment.monitor import run_monitor
+
+        return run_monitor(args, source)
 
     if args.agent == "daily":
         from pathlib import Path

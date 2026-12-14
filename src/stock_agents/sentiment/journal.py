@@ -249,6 +249,29 @@ class PaperJournal:
             events.append(self.open_trade(d, strike, expiry, premium, chain.underlying_price, now))
         return events
 
+    def check_exits(self, chains: dict[str, OptionChain], now: str | None = None, today=None) -> list[str]:
+        """Intraday check: close bought options that hit the target, the stop or expiry at the
+        current price. No entries, flips or time exits (those stay with the 4 PM daily run)."""
+        now = now or _now()
+        events: list[str] = []
+        for sym, pos in list(self.open.items()):
+            if pos.kind != "option" or sym not in chains:
+                continue
+            price, expired = self.mark(pos, chains.get(sym), today)
+            if price is None:
+                continue
+            pos.last_price, pos.last_marked = price, now
+            move = (price - pos.entry_price) / pos.entry_price * 100
+            if expired:
+                events.append(self._close(pos, price, now, expired))
+            elif move >= self.take_profit_pct:
+                events.append(self._close(pos, price, now, f"take-profit {self.take_profit_pct:g}% hit intraday"))
+            elif move <= -self.stop_loss_pct:
+                events.append(self._close(pos, price, now, f"stop-loss {self.stop_loss_pct:g}% hit intraday"))
+            else:
+                events.append(f"MARK  {pos.contract} {pos.entry_price:g}->{price:g} ({move:+.1f}%)")
+        return events
+
     # ---- building blocks (also used by the backtest to fill at the next open) ----
     def wants_entry(self, d: Decision, entry_symbols: set[str] | None = None) -> bool:
         if d.action is Action.HOLD or d.symbol in self.open:

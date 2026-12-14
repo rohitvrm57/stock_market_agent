@@ -114,6 +114,17 @@ fetch NSE data). Example, every weekday at 3:00 PM IST:
 0 15 * * 1-5  /path/to/stock_market_agent/scripts/daily.sh
 ```
 
+## Intraday exits (`stock-agents monitor`)
+
+The 4 PM `daily` run decides and opens paper trades. `monitor` runs during market
+hours (09:15-15:30 IST), re-reads the journal every 5 minutes, fetches the live
+option chain for each open bought option and closes it as soon as the latest
+premium is past the take-profit or stop-loss (same 60%/40% as `daily`), or at
+expiry. It never opens trades; flips and the 3-day time exit stay with the 4 PM
+run. `scripts/monitor.sh` wraps it in `caffeinate -i` so the Mac stays awake
+while it runs (the lid must stay open / the Mac on power). On macOS, a LaunchAgent
+starting `scripts/monitor.sh` at 09:10 on weekdays runs it every market day.
+
 ## Backtest (replay past days, no lookahead)
 
 ```bash

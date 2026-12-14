@@ -122,7 +122,9 @@ def test_flip_exits_and_reverses_at_next_open(tmp_path):
     journal, log = run_backtest(arch, date(2026, 12, 7), date(2026, 12, 9), tmp_path)
     t = journal.closed[0]
     assert t.side == "CALL" and t.exit_price == 4.8 and "flipped to BUY PUT, filled at open" in t.exit_reason
-    assert journal.open["AAA"].side == "PUT" and journal.open["AAA"].entry_price == 4.3
+    put = journal.closed[1]  # the reversed trade, still open on the last day: closed at its last mark
+    assert put.side == "PUT" and put.entry_price == 4.3 and put.exit_reason == "end of backtest, closed at last mark"
+    assert not journal.open
 
 
 def test_daily_review_updates_weights_used_next_day(tmp_path):

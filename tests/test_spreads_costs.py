@@ -117,3 +117,12 @@ def test_hold_to_expiry_itm_settlement_cost(tmp_path):
     settle_day(j, {}, {"AAA": 95}, date(2026, 12, 29), "o", "c", with_costs=True, hold_to_expiry=True)
     t = j.closed[0]
     assert t.exit_price == 5 and t.costs == round(50 + settlement_cost(5, 0, 100), 2)
+
+
+def test_expired_spread_with_no_stock_price_closes(tmp_path):
+    j = _spread_journal(tmp_path)
+    j.open["AAA"].last_price = 2.5
+    settle_day(j, {}, {}, date(2026, 12, 28), "o", "c")  # before expiry: kept
+    assert "AAA" in j.open
+    settle_day(j, {}, {}, date(2026, 12, 30), "o", "c")  # after expiry, symbol gone (demerger)
+    assert j.closed[0].exit_price == 2.5 and "symbol change" in j.closed[0].exit_reason

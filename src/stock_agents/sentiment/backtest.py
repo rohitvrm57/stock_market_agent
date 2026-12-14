@@ -141,6 +141,10 @@ def settle_day(journal: PaperJournal, quotes: dict, spots: dict[str, float], d: 
             elif exp and d >= exp and sym in spots:
                 value = round(_intrinsic(typ, ks, spots[sym]) - _intrinsic(typ, kl, spots[sym]), 2)
                 events.append(journal.close(sym, value, close_time, f"expired (spot {spots[sym]:g})"))
+            elif exp and d > exp:  # past expiry with no price for the stock (renamed/demerged)
+                events.append(journal.close(sym, pos.last_price if pos.last_price is not None else credit,
+                                            close_time, "expired, no price for the stock (symbol change?): "
+                                            "closed at last mark"))
             else:
                 events.append(f"NOQUOTE {pos.contract}: a leg did not trade today, kept open")
             continue
@@ -176,6 +180,10 @@ def settle_day(journal: PaperJournal, quotes: dict, spots: dict[str, float], d: 
         elif exp and d >= exp and sym in spots:
             events.append(journal.close(sym, _intrinsic(pos.side, pos.strike, spots[sym]), close_time,
                                         f"expired (spot {spots[sym]:g}), intrinsic value"))
+        elif exp and d > exp:
+            events.append(journal.close(sym, pos.last_price if pos.last_price is not None else pos.entry_price,
+                                        close_time, "expired, no price for the stock (symbol change?): "
+                                        "closed at last mark"))
         else:
             events.append(f"NOQUOTE {pos.contract}: did not trade today, kept open")
     return events
@@ -420,6 +428,11 @@ def run_backtest(
                    + ", ".join(f"{o['kind']} {o['symbol']}" for o in pending))
     if not days:
         raise RuntimeError(f"No F&O bhavcopy found between {start} and {end}")
+    # Trades still open on the last day are closed at their last mark so the totals include them.
+    end_time = datetime.combine(days[-1], time(15, 30), IST).isoformat(timespec="minutes")
+    for sym, pos in list(journal.open.items()):
+        log.append("  " + journal.close(sym, pos.last_price if pos.last_price is not None else pos.entry_price,
+                                        end_time, "end of backtest, closed at last mark"))
     journal.save()
     md = journal.to_markdown(dict(DEFAULT_WEIGHTS))
     md = md.replace("# Sentiment agents: paper options journal",

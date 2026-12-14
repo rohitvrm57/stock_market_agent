@@ -78,6 +78,17 @@ def _spread_legs(pos) -> tuple[str, float, float]:
     return ("PUT" if pos.side == "BULL" else "CALL"), pos.strike, pos.long_strike
 
 
+def settlement_cost(short_intrinsic: float, long_intrinsic: float, lot: int) -> float:
+    """GUESS: costs when a spread is left to expire. Worthless legs cost nothing; an
+    in-the-money leg is settled by the exchange: STT 0.125% of its value on the exercised
+    long leg, plus brokerage + GST per settled leg."""
+    from stock_agents.sentiment.costs import BROKERAGE, GST
+
+    cost = 0.00125 * long_intrinsic * lot
+    cost += sum(BROKERAGE * (1 + GST) for v in (short_intrinsic, long_intrinsic) if v > 0)
+    return round(cost, 2)
+
+
 def spread_close_cost(short_px: float, long_px: float, lot: int, with_costs: bool) -> float:
     # buy back the short leg, sell the long leg
     return (leg_cost(short_px, lot, sell=False) + leg_cost(long_px, lot, sell=True)) if with_costs else 0.0
@@ -86,7 +97,7 @@ def spread_close_cost(short_px: float, long_px: float, lot: int, with_costs: boo
 def settle_day(journal: PaperJournal, quotes: dict, spots: dict[str, float], d: date,
                open_time: str, close_time: str, days_held: dict[str, int] | None = None,
                max_hold_days: int | None = None, with_costs: bool = False,
-               spread_tp: float = 50.0, spread_sl: float = 100.0) -> list[str]:
+               spread_tp: float = 50.0, spread_sl: float = 100.0, hold_to_expiry: bool = False) -> list[str]:
     """Exits for the day. ``days_held``: trading days held, counting today as day 1."""
     events = []
     tp_pct, sl_pct = journal.take_profit_pct, journal.stop_loss_pct
@@ -98,17 +109,27 @@ def settle_day(journal: PaperJournal, quotes: dict, spots: dict[str, float], d: 
             typ, ks, kl = _spread_legs(pos)
             qs, ql = quotes.get((sym, ks, pos.expiry, typ)), quotes.get((sym, kl, pos.expiry, typ))
             credit = pos.entry_price
-            if qs and ql:
+            if hold_to_expiry and exp and d >= exp and sym in spots:
+                spot = spots[sym]
+                if _corporate_action(pos, spot):
+                    events.append(journal.close(sym, pos.last_price if pos.last_price is not None else credit,
+                                                close_time, f"split/bonus suspected (spot {spot:g}): closed at last mark"))
+                else:
+                    vs, vl = _intrinsic(typ, ks, spot), _intrinsic(typ, kl, spot)
+                    events.append(journal.close(sym, round(vs - vl, 2), close_time,
+                                                f"held to expiry (spot {spot:g})",
+                                                settlement_cost(vs, vl, pos.lot) if with_costs else 0.0))
+            elif qs and ql:
                 value = round(qs[3] - ql[3], 2)  # cost to close at today's close
                 cost = spread_close_cost(qs[3], ql[3], pos.lot, with_costs)
-                if value <= credit * (1 - spread_tp / 100):
+                if spread_tp and value <= credit * (1 - spread_tp / 100):
                     events.append(journal.close(sym, value, close_time, f"took {spread_tp:g}% of the credit", cost))
                 elif value >= credit * (1 + spread_sl / 100):
                     events.append(journal.close(sym, value, close_time,
                                                 f"stop: spread at {1 + spread_sl / 100:g}x the credit", cost))
-                elif exp and (exp - d).days <= 1:
+                elif not hold_to_expiry and exp and (exp - d).days <= 1:
                     events.append(journal.close(sym, value, close_time, "closed before expiry", cost))
-                elif held_long:
+                elif held_long and not hold_to_expiry:
                     events.append(journal.close(sym, value, close_time, f"time exit after {max_hold_days} days", cost))
                 else:
                     pos.last_price, pos.last_marked = value, close_time
@@ -232,6 +253,8 @@ def run_backtest(
     spread_width: int = 2,          # strikes between the sold and bought leg
     spread_tp: float = 50.0,        # close a spread once this % of the credit is earned
     spread_sl: float = 100.0,       # close when the spread costs this % more than the credit
+    hold_to_expiry: bool = False,   # spreads: no time exit or pre-expiry close; settle at expiry
+    min_entry_score: float = 0.0,   # only open trades when |score| is at least this (high conviction)
 ) -> tuple[PaperJournal, list[str]]:
     jdir = Path(journal_dir)
     jdir.mkdir(parents=True, exist_ok=True)
@@ -319,7 +342,7 @@ def run_backtest(
         held = {sym: sum(1 for x in days if x >= date.fromisoformat(p.entry_time[:10]))
                 for sym, p in journal.open.items()}
         events += settle_day(journal, quotes, spots, d, open_time, close_time, held, max_hold_days,
-                             with_costs, spread_tp, spread_sl)
+                             with_costs, spread_tp, spread_sl, hold_to_expiry)
 
         # 3. End-of-day review: what worked / went wrong in trades closed today, and the
         #    weights after applying today's steps. Tonight's decisions use these weights.
@@ -363,6 +386,9 @@ def run_backtest(
             if dec.symbol not in picked:
                 continue  # dropped out of the picks: exits only
             if not (journal.wants_entry(dec, picked) or dec.symbol in flipping):
+                continue
+            if abs(dec.score) < min_entry_score:
+                log.append(f"  SKIP  {dec.symbol} {dec.action.value}: score {dec.score:+.2f} below {min_entry_score:g}")
                 continue
             if strategy == "spread":
                 sp = spread_contract(dec, team.chains.get(dec.symbol), spread_width)

@@ -158,6 +158,10 @@ def main(argv: list[str] | None = None) -> int:
     sig_names = ["levels", "opt_build_up", "oi_flow", "pcr", "trend", "iv_skew", "market"]
     bt.add_argument("--invert", nargs="+", default=[], choices=sig_names,
                     help="Experiment: read these signals the opposite way")
+    bt.add_argument("--hold-to-expiry", action="store_true",
+                    help="Spreads: no time exit, settle at expiry (worthless legs cost nothing)")
+    bt.add_argument("--min-entry-score", type=float, default=0.0,
+                    help="Only open a trade when |score| is at least this (fewer, stronger trades)")
     bt.add_argument("--disable", nargs="+", default=[], choices=sig_names + ["news"],
                     help="Experiment: switch these signals off (weight 0)")
     bt.add_argument("--no-iv-filter", action="store_true", help="Experiment: allow buying when IV rank is high")
@@ -165,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
                     help="buy: buy the ATM option; spread: sell a credit spread in the signal's direction")
     bt.add_argument("--costs", action="store_true", help="Include brokerage, STT, exchange fees, GST and slippage")
     bt.add_argument("--spread-width", type=int, default=2, help="Strikes between the sold and bought leg")
-    bt.add_argument("--spread-tp", type=float, default=50.0, help="Close a spread after earning this %% of the credit")
+    bt.add_argument("--spread-tp", type=float, default=50.0, help="Close a spread after earning this %% of the credit (0 = never)")
     bt.add_argument("--spread-sl", type=float, default=100.0, help="Stop when the spread costs this %% more than the credit")
     bt.add_argument("-v", "--verbose", action="store_true")
 
@@ -184,7 +188,8 @@ def main(argv: list[str] | None = None) -> int:
             args.take_profit, args.stop_loss, args.verbose, args.min_days_to_expiry,
             args.max_hold_days, frozenset(args.invert), disable=frozenset(args.disable),
             iv_filter=not args.no_iv_filter, strategy=args.strategy, with_costs=args.costs,
-            spread_width=args.spread_width, spread_tp=args.spread_tp, spread_sl=args.spread_sl,
+            spread_width=args.spread_width, spread_tp=args.spread_tp, spread_sl=args.spread_sl, hold_to_expiry=args.hold_to_expiry,
+            min_entry_score=args.min_entry_score,
         )
         print("\n".join(log))
         from stock_agents.sentiment.backtest import period_table

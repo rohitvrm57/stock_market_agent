@@ -95,3 +95,25 @@ def test_spread_risk_floor():
     j = PaperJournal("/tmp/unused.json", 30, 20, None)
     j.open_spread(Decision("R", Action.BUY_CALL, 0.5, 1, []), 100, 80, "29-Dec-2026", 19.9, 101, "t", 1, 0)
     assert j.open["R"].max_risk == 5.0  # a quarter of the 20-point width, not 0.1
+
+
+def test_hold_to_expiry_worthless_spread_pays_no_exit_cost(tmp_path):
+    j = _spread_journal(tmp_path)
+    quotes = {("AAA", 100, "29-Dec-2026", "PUT"): (0.5, 0.5, 0.1, 0.1),
+              ("AAA", 90, "29-Dec-2026", "PUT"): (0.05, 0.05, 0.05, 0.05)}
+    # day before expiry: normally "closed before expiry"; held instead (and TP off)
+    settle_day(j, quotes, {"AAA": 110}, date(2026, 12, 28), "o", "c", with_costs=True, spread_tp=0,
+               hold_to_expiry=True, max_hold_days=3, days_held={"AAA": 5})
+    assert "AAA" in j.open
+    settle_day(j, quotes, {"AAA": 110}, date(2026, 12, 29), "o", "c", with_costs=True, hold_to_expiry=True)
+    t = j.closed[0]
+    assert t.exit_price == 0 and "held to expiry" in t.exit_reason and t.costs == 50
+
+
+def test_hold_to_expiry_itm_settlement_cost(tmp_path):
+    from stock_agents.sentiment.backtest import settlement_cost
+
+    j = _spread_journal(tmp_path)
+    settle_day(j, {}, {"AAA": 95}, date(2026, 12, 29), "o", "c", with_costs=True, hold_to_expiry=True)
+    t = j.closed[0]
+    assert t.exit_price == 5 and t.costs == round(50 + settlement_cost(5, 0, 100), 2)

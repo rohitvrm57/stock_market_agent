@@ -138,6 +138,8 @@ def main(argv: list[str] | None = None) -> int:
     dl.add_argument("--take-profit", type=float, default=60.0, help="Close a paper option trade at this %% premium gain")
     dl.add_argument("--stop-loss", type=float, default=40.0, help="Close a paper option trade at this %% premium loss")
     dl.add_argument("--max-hold-days", type=int, default=3, help="Close a paper trade after N trading days")
+    dl.add_argument("--no-entries", action="store_true",
+                    help="Manage open trades to their exits only; open nothing new (e.g. after switching strategy)")
     dl.add_argument("--strategy", choices=("buy", "spread"), default="buy",
                     help="buy: buy the ATM option; spread: sell a credit spread, held to expiry "
                          "(use its own --journal-dir, e.g. journal_spread)")
@@ -246,6 +248,8 @@ def main(argv: list[str] | None = None) -> int:
         chosen += [s for s in journal.open if s not in picked]
         team = make_sentiment_team(args, journal, source)
         result = team.run(source, chosen)
+        if args.no_entries:
+            picked = set()  # exits only: every stock is treated like one that dropped out of the picks
         if args.strategy == "spread":
             from datetime import date, datetime, timedelta, timezone
 

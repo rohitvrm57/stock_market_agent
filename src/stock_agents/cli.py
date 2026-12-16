@@ -51,6 +51,8 @@ def add_sentiment_args(sp) -> None:
     sp.add_argument("--no-history", action="store_true",
                     help="Skip price trend / IV rank (they need ~20 past sessions of NSE daily files)")
     sp.add_argument("--cache-dir", default="snapshots/bhavcopy", help="Where downloaded NSE daily files are kept")
+    sp.add_argument("--no-iv-filter", action="store_true",
+                    help="Don't skip trades when options are expensive (IV rank high); better for selling spreads")
 
 
 def make_sentiment_team(args, journal=None, source=None):
@@ -86,7 +88,7 @@ def make_sentiment_team(args, journal=None, source=None):
         if args.verbose:
             print(f"history: {history.days()} past sessions loaded", file=sys.stderr)
     return get_agent("sentiment", news=news, market=market, journal=journal, verbose=args.verbose,
-                     history=history)
+                     history=history, iv_filter=not getattr(args, "no_iv_filter", False))
 
 
 def print_decisions(team) -> None:

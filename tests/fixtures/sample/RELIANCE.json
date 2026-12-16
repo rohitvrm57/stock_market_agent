@@ -15,13 +15,15 @@
       "openInterest": 5000,
       "changeinOpenInterest": 200.0,
       "totalTradedVolume": 7200.0,
-      "lastPrice": 10
+      "lastPrice": 10,
+      "change": -0.5
      },
      "PE": {
       "openInterest": 6000,
       "changeinOpenInterest": 800.0,
       "totalTradedVolume": 9000,
-      "lastPrice": 12
+      "lastPrice": 12,
+      "change": 1.2
      }
     },
     {
@@ -31,13 +33,15 @@
       "openInterest": 5000,
       "changeinOpenInterest": 20.0,
       "totalTradedVolume": 720.0,
-      "lastPrice": 10
+      "lastPrice": 10,
+      "change": -0.5
      },
      "PE": {
       "openInterest": 6000,
       "changeinOpenInterest": 80.0,
       "totalTradedVolume": 900.0,
-      "lastPrice": 12
+      "lastPrice": 12,
+      "change": 1.2
      }
     },
     {
@@ -47,13 +51,15 @@
       "openInterest": 5000,
       "changeinOpenInterest": 200.0,
       "totalTradedVolume": 7200.0,
-      "lastPrice": 10
+      "lastPrice": 10,
+      "change": -0.5
      },
      "PE": {
       "openInterest": 6000,
       "changeinOpenInterest": 800.0,
       "totalTradedVolume": 9000,
-      "lastPrice": 12
+      "lastPrice": 12,
+      "change": 1.2
      }
     },
     {
@@ -63,13 +69,15 @@
       "openInterest": 5000,
       "changeinOpenInterest": 20.0,
       "totalTradedVolume": 720.0,
-      "lastPrice": 10
+      "lastPrice": 10,
+      "change": -0.5
      },
      "PE": {
       "openInterest": 6000,
       "changeinOpenInterest": 80.0,
       "totalTradedVolume": 900.0,
-      "lastPrice": 12
+      "lastPrice": 12,
+      "change": 1.2
      }
     },
     {
@@ -79,13 +87,15 @@
       "openInterest": 5000,
       "changeinOpenInterest": 200.0,
       "totalTradedVolume": 7200.0,
-      "lastPrice": 10
+      "lastPrice": 10,
+      "change": -0.5
      },
      "PE": {
       "openInterest": 6000,
       "changeinOpenInterest": 800.0,
       "totalTradedVolume": 9000,
-      "lastPrice": 12
+      "lastPrice": 12,
+      "change": 1.2
      }
     },
     {
@@ -95,13 +105,15 @@
       "openInterest": 5000,
       "changeinOpenInterest": 20.0,
       "totalTradedVolume": 720.0,
-      "lastPrice": 10
+      "lastPrice": 10,
+      "change": -0.5
      },
      "PE": {
       "openInterest": 6000,
       "changeinOpenInterest": 80.0,
       "totalTradedVolume": 900.0,
-      "lastPrice": 12
+      "lastPrice": 12,
+      "change": 1.2
      }
     },
     {
@@ -111,13 +123,15 @@
       "openInterest": 5000,
       "changeinOpenInterest": 200.0,
       "totalTradedVolume": 7200.0,
-      "lastPrice": 10
+      "lastPrice": 10,
+      "change": -0.5
      },
      "PE": {
       "openInterest": 6000,
       "changeinOpenInterest": 800.0,
       "totalTradedVolume": 9000,
-      "lastPrice": 12
+      "lastPrice": 12,
+      "change": 1.2
      }
     },
     {
@@ -127,13 +141,15 @@
       "openInterest": 5000,
       "changeinOpenInterest": 20.0,
       "totalTradedVolume": 720.0,
-      "lastPrice": 10
+      "lastPrice": 10,
+      "change": -0.5
      },
      "PE": {
       "openInterest": 6000,
       "changeinOpenInterest": 80.0,
       "totalTradedVolume": 900.0,
-      "lastPrice": 12
+      "lastPrice": 12,
+      "change": 1.2
      }
     },
     {
@@ -143,13 +159,15 @@
       "openInterest": 5000,
       "changeinOpenInterest": 200.0,
       "totalTradedVolume": 7200.0,
-      "lastPrice": 10
+      "lastPrice": 10,
+      "change": -0.5
      },
      "PE": {
       "openInterest": 6000,
       "changeinOpenInterest": 800.0,
       "totalTradedVolume": 9000,
-      "lastPrice": 12
+      "lastPrice": 12,
+      "change": 1.2
      }
     },
     {
@@ -159,13 +177,15 @@
       "openInterest": 5000,
       "changeinOpenInterest": 20.0,
       "totalTradedVolume": 720.0,
-      "lastPrice": 10
+      "lastPrice": 10,
+      "change": -0.5
      },
      "PE": {
       "openInterest": 6000,
       "changeinOpenInterest": 80.0,
       "totalTradedVolume": 900.0,
-      "lastPrice": 12
+      "lastPrice": 12,
+      "change": 1.2
      }
     }
    ]
@@ -179,7 +199,11 @@
      "expiryDate": "30-Dec-2026",
      "lastPrice": 1250,
      "pChange": -1.2,
-     "numberOfContractsTraded": 45000
+     "numberOfContractsTraded": 45000,
+     "openPrice": 1262,
+     "highPrice": 1268,
+     "lowPrice": 1240,
+     "prevClose": 1265.18
     },
     "marketDeptOrderBook": {
      "tradeInfo": {
@@ -209,7 +233,11 @@
      "expiryDate": "27-Jan-2027",
      "lastPrice": 1250,
      "pChange": -1.2,
-     "numberOfContractsTraded": 100
+     "numberOfContractsTraded": 100,
+     "openPrice": 1262,
+     "highPrice": 1268,
+     "lowPrice": 1240,
+     "prevClose": 1265.18
     },
     "marketDeptOrderBook": {
      "tradeInfo": {

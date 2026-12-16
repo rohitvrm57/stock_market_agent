@@ -162,6 +162,13 @@ def parse_option_chain(symbol: str, raw: dict, nearest_expiry_only: bool = True)
     )
 
 
+def _opt_float(v) -> float | None:
+    try:
+        return float(v) if v not in (None, "", "-") else None
+    except (TypeError, ValueError):
+        return None
+
+
 def parse_near_future(symbol: str, raw: dict) -> FuturesQuote | None:
     futures = []
     for item in raw.get("stocks") or []:
@@ -178,6 +185,10 @@ def parse_near_future(symbol: str, raw: dict) -> FuturesQuote | None:
                 open_interest=float(trade.get("openInterest") or 0),
                 change_in_oi=float(trade.get("changeinOpenInterest") or 0),
                 volume=float(meta.get("numberOfContractsTraded") or 0),
+                open=_opt_float(meta.get("openPrice")),
+                high=_opt_float(meta.get("highPrice")),
+                low=_opt_float(meta.get("lowPrice")),
+                prev_close=_opt_float(meta.get("prevClose")),
             )
         )
     if not futures:

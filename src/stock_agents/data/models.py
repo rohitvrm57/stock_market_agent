@@ -41,6 +41,11 @@ class FuturesQuote:
     open_interest: float
     change_in_oi: float
     volume: float = 0.0
+    # Today's candle (optional; None when the source does not give it)
+    open: float | None = None
+    high: float | None = None
+    low: float | None = None
+    prev_close: float | None = None
 
 
 @dataclass
